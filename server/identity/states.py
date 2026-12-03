@@ -1,6 +1,7 @@
 """Audit action names written to access_audit_log."""
 TEAM_CREATE = "team.create"
-TEAM_MANAGER_CHANGE = "team.manager_change"
+TEAM_RENAME = "team.rename"
+TEAM_MANAGER_CHANGE ="team.manager_change"
 TEAM_STANDUP_CHANNEL_CHANGE = "team.standup_channel_change"
 TEAM_DELETE = "team.delete"
 MEMBER_ADD = "member.add"

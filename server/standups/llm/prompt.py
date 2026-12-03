@@ -6,7 +6,9 @@ import json
 KINDS = ("blocker", "deadline", "handover", "carry_over", "new")
 PRIORITIES = ("high", "medium", "low")
 
-PROMPT = """You are the engineer's manager. From their weekly standup, list the tasks that need to be created and monitored on the board for them this week, and leave out everything else. Think like someone who has to follow each task up: if you would not ask about it next Monday, it is not a task.
+PROMPT = """Be brief and direct everywhere: short words, no explanations, no commentary outside the fields.
+
+You are the engineer's manager. From their weekly standup, list the tasks that need to be created and monitored on the board for them this week, and leave out everything else. Think like someone who has to follow each task up: if you would not ask about it next Monday, it is not a task.
 
 The standup was posted on {date}. LAST WEEK is what they did. THIS WEEK is what they plan for {week_start} to {week_end}. BLOCKERS are things stopping them.
 
@@ -23,15 +25,15 @@ Already tracked for this team (open tasks and suggestions still waiting), with s
 Do not make a task that means the same as one of these for the same person. If a blocker or carry-over line is about work that is already In Progress, skip it. If it is a clearly new obstacle to that work, make the task and set related_to to the tracked task's exact title; otherwise related_to is null.
 
 Fields for each task:
-- title: verb + object, at most 8 words, in your own wording.
-- description: one sentence saying what done looks like this week. Never just repeat the quote.
+- title: verb + object, at most 8 words, plain wording.
+- description: one short sentence, at most 12 words, saying what done looks like. No background, no filler, never repeat the quote.
 - kind: blocker, deadline (a date is stated), handover, carry_over (unfinished from last week), or new.
 - assignee: the submitter unless the text clearly names someone else.
 - due_text: the words in the entry that state a deadline, copied exactly (for example "by Wednesday" or "26/10"), or null when none is stated.
 - due: YYYY-MM-DD only if the text states a date, never earlier than {date}; otherwise null. For a weekday deadline just copy the words into due_text and leave due null, the date is worked out afterwards.
 - priority: high for blockers and dated items, low for housekeeping and documentation, otherwise medium.
 - evidence_quote: one line copied exactly from the entry that supports the task. At least 3 words, never a bare bullet or heading.
-- subtasks: the merged parts, or an empty list.
+- subtasks: the merged parts, each 1 to 4 words, at most 5, or an empty list.
 - related_to: a tracked task's exact title, or null.
 
 Submitter: {name}

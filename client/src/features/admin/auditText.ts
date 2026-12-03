@@ -12,6 +12,7 @@ export function describeAudit(e: AuditEntry): string {
   const team = e.teamName ?? 'a team';
   switch (e.action) {
     case 'team.create': return `Created ${team} with ${person} as manager`;
+    case 'team.rename': return `Renamed ${detail(e, 'old_name', 'a team')} to ${detail(e, 'new_name', team)}`;
     case 'team.manager_change': return `Made ${person} the manager of ${team}`;
     case 'team.delete': return `Deleted ${team}`;
     case 'member.add': return `Added ${person} to ${team}`;

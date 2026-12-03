@@ -74,7 +74,25 @@ def create_team(
     return _team_response(*teams.get_team_with_count(db, team_id))
 
 
-@router.patch("/{team_id}/standup-channel", response_model=schemas.TeamResponse)
+@router.patch("/{team_id}/name", response_model=schemas.TeamResponse)
+def rename_team(
+    team_id: uuid.UUID,
+    body: schemas.TeamRename,
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Rename a team.
+
+    Who: an admin, or the manager of this team (403 `forbidden`).
+    Body: {name, reason}. The reason goes to the audit log; an admin must give one.
+    Errors: 409 `same_name` (no change), 409 `team_name_taken` (names are unique, ignoring case);
+    422 `name_required`; 404 `team_not_found`.
+    """
+    teams.rename_team(db, actor, team_id, body.name, body.reason)
+    return _team_response(*teams.get_team_with_count(db, team_id))
+
+
+@router.patch("/{team_id}/standup-channel",response_model=schemas.TeamResponse)
 def change_standup_channel(
     team_id: uuid.UUID,
     body: schemas.StandupChannelChange,

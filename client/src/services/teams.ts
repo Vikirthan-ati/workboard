@@ -23,6 +23,11 @@ export async function createTeam(p: { name: string; initialManagerPersonId: stri
   return mapTeam(data);
 }
 
+/** Rename a team. An admin or the team's own manager. */
+export async function renameTeam(p: { teamId: string; name: string; reason: string }): Promise<void> {
+  await apiClient.patch(`/teams/${p.teamId}/name`, { name: p.name, reason: p.reason });
+}
+
 /** Set, change or clear (null) the standup channel the team's suggestions are read from. Admins only. */
 export async function setStandupChannel(p: { teamId: string; standupChannelId: string | null; reason: string }): Promise<void> {
   await apiClient.patch(`/teams/${p.teamId}/standup-channel`, { standup_channel_id: p.standupChannelId, reason: p.reason });

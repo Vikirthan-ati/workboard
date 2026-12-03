@@ -17,6 +17,7 @@ import { AuditLog } from './AuditLog';
 import { CreateTeamDialog } from './CreateTeamDialog';
 import { DeleteTeamDialog } from './DeleteTeamDialog';
 import { EditStandupChannelDialog } from './EditStandupChannelDialog';
+import { RenameTeamDialog } from './RenameTeamDialog';
 import { AdminToggleDialog, ManagerChangeDialog } from './PersonDialogs';
 import { useAllTeamMembers, useStandupChannels, useSyncPeople, useTeams } from './hooks';
 
@@ -57,6 +58,7 @@ export function TeamsView() {
   }
   const [deleting, setDeleting] = useState<TeamRecord | null>(null);
   const [editingChannel, setEditingChannel] = useState<TeamRecord | null>(null);
+  const [renaming, setRenaming] = useState<TeamRecord | null>(null);
   const [removing, setRemoving] = useState<{ team: TeamRecord; person: PersonRecord } | null>(null);
   const [promoting, setPromoting] = useState<{ team: TeamRecord; person: PersonRecord } | null>(null);
   const [adminChange, setAdminChange] = useState<{ person: PersonRecord; isAdmin: boolean } | null>(null);
@@ -124,6 +126,7 @@ export function TeamsView() {
                   onPullFromSlack={() => setPulling(team)}
                   onDeleteTeam={() => setDeleting(team)}
                   onEditChannel={() => setEditingChannel(team)}
+                  onRename={() => setRenaming(team)}
                   channelName={team.standupChannelId ? channelNames.get(team.standupChannelId) : undefined}
                   onRemove={(person) => setRemoving({ team, person })}
                   onMakeManager={(person) => setPromoting({ team, person })}
@@ -144,6 +147,7 @@ export function TeamsView() {
       <CreateTeamDialog open={creating} onClose={() => setCreating(false)} />
       <DeleteTeamDialog team={deleting} onClose={() => setDeleting(null)} />
       <EditStandupChannelDialog team={editingChannel} onClose={() => setEditingChannel(null)} />
+      <RenameTeamDialog team={renaming} onClose={() => setRenaming(null)} />
       {adding && <AddMemberDialog open teamId={adding.id} teamName={adding.name} reasonOptional onClose={() => setAdding(null)} />}
       <PullFromSlackDialog
         team={pulling}

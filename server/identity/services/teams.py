@@ -80,6 +80,30 @@ def create_team(
     db.commit()
 
 
+def rename_team(db: Session, actor: Person, team_id: uuid.UUID, name: str, reason: str | None) -> None:
+    """Change a team's name. An admin or the team's own manager, audited; the reason is required from an admin only."""
+    team = get_team(db, team_id, lock=True)
+    require_team_access(actor, team)
+    reason_text = audit.clean_reason(reason, required=is_admin(actor))
+    name = name.strip()
+    if not name:
+        raise AppError("name_required", "Give the team a name.", 422)
+    if name == team.name:
+        raise AppError("same_name", "The team already has that name.", 409)
+
+    old_name = team.name
+    team.name = name
+    audit.record(
+        db, actor, states.TEAM_RENAME, team_id=team.id, reason=reason_text,
+        details={"old_name": old_name, "new_name": name},
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise AppError("team_name_taken", "A team with that name already exists.", 409)
+
+
 def set_standup_channel(
     db: Session, actor: Person, team_id: uuid.UUID, standup_channel_id: str | None, reason: str | None
 ) -> None:

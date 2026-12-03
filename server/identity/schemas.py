@@ -100,6 +100,11 @@ class StandupChannelChange(BaseModel):
     reason: str | None = Field(default=None, max_length=MAX_REASON_LENGTH)  # an admin must give one; the service checks
 
 
+class TeamRename(BaseModel):
+    name: str = Field(max_length=100)
+    reason: str | None = Field(default=None, max_length=MAX_REASON_LENGTH)  # an admin must give one; the service checks
+
+
 class TeamDelete(BaseModel):
     confirm_name: str = Field(min_length=1, max_length=100)
     reason: str = Field(max_length=MAX_REASON_LENGTH)

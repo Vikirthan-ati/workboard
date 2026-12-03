@@ -29,6 +29,7 @@ interface Props extends MemberActions {
   onDeleteTeam?: () => void;
   /** Change the team's standup channel: an admin on any team, a manager on their own. */
   onEditChannel?: () => void;
+  onRename?: () => void;
   /** The channel's name, when the caller has the channel list; otherwise the header falls back to the id. */
   channelName?: string;
   /** Start folded (a filter with no match in this team). */
@@ -39,7 +40,7 @@ interface Props extends MemberActions {
  * One team as a collapsible group: a header with the team, its manager and its actions, then one row per person.
  * Shared by the manager's own page (no role or admin controls) and the admin's Teams portal (all of them).
  */
-export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlack, onDeleteTeam, onEditChannel, channelName, defaultOpen = true, ...actions }: Props) {
+export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlack, onDeleteTeam, onEditChannel, onRename, channelName, defaultOpen = true, ...actions }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const bodyId = `team-${team.id}`;
   const filtered = members.length !== totalMembers;
@@ -59,6 +60,17 @@ export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlac
           <span className="text-sm tabular-nums text-ink-subtle">{filtered ? `${members.length} of ${totalMembers}` : totalMembers}</span>
           <span className="hidden truncate text-sm text-ink-subtle sm:inline">{team.manager ? `Manager: ${team.manager.displayName}` : 'No manager yet'}</span>
         </button>
+        {onRename && (
+          <button
+            type="button"
+            aria-label={`Rename ${team.name}`}
+            title="Rename team"
+            onClick={onRename}
+            className="-ml-2 cursor-pointer border-none bg-transparent p-1 text-ink-subtle transition-colors hover:text-ink focus-ring"
+          >
+            <PencilSimple size={14} aria-hidden />
+          </button>
+        )}
         {onEditChannel && (
           <button
             type="button"

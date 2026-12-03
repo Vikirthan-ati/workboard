@@ -4,7 +4,7 @@ import { Alert } from '../../app/components/ui/alert';
 import { useToast } from '../../app/components/ui/toast';
 import type { PersonRecord, TeamRecord } from '../../app/types/types';
 import { errorMessage } from '../../services/api';
-import { EditStandupChannelDialog, useStandupChannels, useTeams } from '../admin';
+import { EditStandupChannelDialog, RenameTeamDialog, useStandupChannels, useTeams } from '../admin';
 import { AddMemberDialog } from './AddMemberDialog';
 import { filterMembers, type RoleFilter } from './memberFilter';
 import { PeopleFilters } from './PeopleFilters';
@@ -25,6 +25,7 @@ export function TeamMembersPanel({ team }: { team: { id: string; name: string } 
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<PersonRecord | null>(null);
   const [editingChannel, setEditingChannel] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [pulling, setPulling] = useState(false);
   const { toast } = useToast();
   const channelId = useTeams().data?.find((t) => t.id === team.id)?.standupChannelId ?? null;
@@ -46,7 +47,8 @@ export function TeamMembersPanel({ team }: { team: { id: string; name: string } 
     <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-raised">
       <PeopleFilters search={search} onSearch={setSearch} role={role} onRole={setRole} />
       <PeopleHeader adminControls={false} />
-      <TeamSection team={record} members={filterMembers(all, search, role)} totalMembers={all.length} onAdd={() => setAdding(true)} onPullFromSlack={() => setPulling(true)} onRemove={setRemoving} onEditChannel={() => setEditingChannel(true)} channelName={channelName} />
+      <TeamSection team={record} members={filterMembers(all, search, role)} totalMembers={all.length} onAdd={() => setAdding(true)} onPullFromSlack={() => setPulling(true)} onRemove={setRemoving} onEditChannel={() => setEditingChannel(true)} onRename={() => setRenaming(true)} channelName={channelName} />
+      <RenameTeamDialog team={renaming ? record : null} reasonOptional onClose={() => setRenaming(false)} />
       <EditStandupChannelDialog team={editingChannel ? record : null} reasonOptional onClose={() => setEditingChannel(false)} />
       <PullFromSlackDialog
         team={pulling ? team : null}
