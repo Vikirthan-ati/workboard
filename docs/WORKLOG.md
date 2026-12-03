@@ -62,6 +62,22 @@ One part at a time; each part ends with `make typecheck`, `make test` and, once 
 - **Team:** one manager, a set of people, one board.
 - **Needs a new owner:** an open task whose assignee is inactive or no longer on the team.
 
+## 3 Dec 2026: rename a team, shorter standup suggestions
+
+**Summary.** On `main`. Two asks from the user. (1) The Gemini key was changed and the suggestions came back too verbose, so the extraction prompt now asks for shorter text. (2) There was no way to rename a team; there is now a pencil next to the team name.
+
+**Commits.** `71e801d` Rename a team from a pencil next to its name; shorter standup suggestions.
+
+**What changed.**
+- `PATCH /teams/{id}/name` (`server/identity/routers/teams.py`), `rename_team` in `server/identity/services/teams.py`, `TeamRename` in `server/identity/schemas.py`, audit action `team.rename` in `server/identity/states.py`. An admin must give a reason; a manager need not and can rename only their own team (`require_team_access`). Errors: `same_name`, `name_required`, `team_name_taken` (unique ignoring case; a change of case only is allowed).
+- Client: `features/admin/RenameTeamDialog.tsx`, a pencil in `features/team/TeamSection.tsx`, wired into `TeamsView` (admin) and `TeamMembersPanel` (My team); `renameTeam` in `services/teams.ts`, `useRenameTeam` hook, and "Renamed X to Y" in `auditText.ts`.
+- `server/standups/llm/prompt.py`: a be-brief line, description at most 12 words, subtasks at most 5 and 1 to 4 words each; the title stays at 8 words. `PROMPT_HASH` changes, so new suggestions carry the new hash.
+- Tests: `server/tests/test_team_rename.py` and a rename row in `test_access_matrix.py`.
+
+**How it was checked.** `make server-test`: 1074 passed, 0 failed. `make typecheck` passed.
+
+**Not done or not verified.** No component test for the dialog or pencil; the pencil was not looked at in a browser, light and dark; `make client-test` was not run. The new endpoint is listed in `server/identity/README.md` (added after the commit, in the work log commit). The shorter prompt was not tried against the real Gemini key, so how short the answers are now is unknown.
+
 ## 16 Nov 2026 (later): standup database copy
 
 **Summary.** On `main`. On prod the Suggestions page said "The standup database could not be opened". Cause, found on the server: the standup app's `standup.db` is in WAL mode (header bytes 19-20 are `02 02`), and a reader of a WAL database must be able to create the `-shm` / `-wal` files next to it; the API container mounts the folder read only and runs as uid 10001 (the folder is owned by uid 1000), so SQLite answered "unable to open database file". `immutable=1` opened it, which is why the file looked readable. Decided with the user: the API reads a copy, not the live file; the copy lives inside the workboard folder (`./standup-snapshot`, gitignored); the owner of the standup app is told.
