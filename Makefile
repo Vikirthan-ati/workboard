@@ -14,7 +14,7 @@ LOAD_ENV = $(LOAD_DOTENV) \
 DEV_COMPOSE = docker compose -f docker-compose.dev.yml
 
 .PHONY: help install dev web-dev db-logs dev-down build typecheck test client-test clean \
-        server-install db-up db-down db-migrate db-sync-people db-demo db-demo-standup db-demo-reset db-demo-remove api-dev slack-dev scheduler-dev server-test server-cov e2e \
+        server-install db-up db-down db-migrate db-sync-people db-demo db-demo-standup db-demo-reset db-demo-remove api-dev slack-dev scheduler-dev server-test server-cov e2e walkthrough \
         prod-up prod-backup prod-sync-people prod-standup-snapshot prod-down prod-logs
 
 help:
@@ -36,6 +36,7 @@ help:
 	@echo "make server-test     run only the server tests (own test database)"
 	@echo "make server-cov      the server tests plus a coverage table with the uncovered lines"
 	@echo "make e2e             Playwright smoke tests in a browser, on a throwaway database with the demo world (not part of make test)"
+	@echo "make walkthrough     record deliverables/ (screenshots and a captioned mp4) on a throwaway database; ARGS=screenshots for one part"
 	@echo ""
 	@echo "Production (docker-compose.yml: database + API; no seeds, no dev sign-in):"
 	@echo "make prod-up    build and start the stack (database, API, Slack listener, standup scheduler, weekly people sync, frontend, nginx; migrations run on start), then sync the people from Slack once"
