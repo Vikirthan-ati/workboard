@@ -18,6 +18,18 @@ Day-by-day record for people who were not there. Newest entry first. Commit ids 
 | What is left | Real Google OAuth and the external standup DB/LLM/Slack integrations still need their credentials and environment for live checks. |
 | Team hierarchy plan | Steps 1–7 and 2b are implemented and checked in `plan/TEAM_HIERARCHY.md`; `make typecheck` and `make e2e` pass. |
 
+## 5 Dec 2026: document walkthrough command
+
+**Summary.** Added a `make walkthrough` help entry for recording screenshots and a captioned video.
+
+**What changed.** `Makefile` lists `walkthrough` as a phony target and describes its intended use in `make help`.
+
+**Commits.** `951efd0` Document walkthrough make command. This branch starts after `7b1c2bd` (`origin/main`).
+
+**How it was checked.** `git diff --check` passed before commit. No tests were run.
+
+**Still to do.** This checkout has no walkthrough rule or runner, so `make walkthrough` is documented but cannot run. The walkthrough tooling is not included in this PR.
+
 ## Switch the frontend to the real API: steps
 
 One part at a time; each part ends with `make typecheck`, `make test` and, once the server is involved, a check against the live API. Decided with the user on 17 Oct: the in-browser mock is not kept (it is never deployed), so the screens are built straight against the real server and tested with `make test` and the live API.
