@@ -7,16 +7,16 @@ Day-by-day record for people who were not there. Newest entry first. Commit ids 
 | Area | State |
 |---|---|
 | Managers-only model (users vs people, teams, one-to-one cardinality) | Done; the rules live on the server only (`security/authorization.py`), 739 server tests (10 Nov, later) |
-| Admin Teams portal (`/admin`) | Rebuilt on the real API (17 Oct): grouped collapsible teams, search, role filter, Manager / Member dropdown, Admin tick, dustbin, create / delete team, paged audit log. Looked at in a browser, light and dark (Teams tab light, Audit tab dark); dialogs not yet clicked through; no component tests yet |
-| Manager My team (`/team`) and "No team yet" page | My team rebuilt on the real API (search, add, dustbin); not yet looked at in a browser after the rebuild |
-| Board (one per team) | On the real API; home for every role; drag to move (Resume button on a blocked task); admins may comment on any board; five cards per column with "Load more" and a five-minute client cache (10 Nov); looked at in a browser, light and dark. Some of 17 Oct's changes (admin comments, delete / reassign audit) and all of 10 Nov's (paging, import confirmation) not yet looked at in a browser |
-| Standup suggestions (inbox, lifecycle rules, standup-DB reader and Groq extraction design) and the weekly handover note | Suggestions are back (13 Nov, `8aa2672`): `server/standups/`, `client/src/features/suggestions/`, a scheduler read from `STANDUP_SYNC_SCHEDULE`; faked in tests, not tried against the real standup database. The weekly handover note is still out (snapshot folder `workboard-suggestions-snapshot`) |
-| Backend (FastAPI + Postgres) | Identity (people, teams, admin, audit), tasks (tasks, timeline, comments, board query, team reports) and auth (Google sign-in, signed tokens) built, plus bulk import from Excel, sign-out of every session, sign-in audit and rate limits (10 Nov), board paging and import confirmation (10 Nov, later); 739 server tests pass (10 Nov, later; coverage last measured at 100% on 19 Oct, not re-measured) (Google faked). The frontend talks to it for everything. Google sign-in not yet tried against real Google. |
+| Admin Manage portal (`/admin`) | Teams, Users and admin-only Audit log tabs. Users has grouped roles, shared search/filter/table patterns, role changes, lead assignment and allowed removals. E2E covers Manage navigation and admin team creation/audit; unit tests cover users and screen behavior. |
+| Manager My team (`/team`) and "No team yet" page | Team member actions and team board are team-scoped; next-level managers and admins can manage their authorized teams. |
+| Board (one per team) | Real API. Admins and next-level managers select one authorized team board; task create/import follows the selected team. Managers remain on their own team's board. E2E covers task creation, drag and filters. |
+| Standup suggestions | Suggestions use Slack ID matching across channels, manager/lead/admin team access, scheduled sync and manual reruns. Old-cycle cards are hidden after a newer standup or successful current-week sync; accepted cards stay attached to their tasks. E2E covers selection and adding; real standup DB/LLM credentials are not configured in this test environment. |
 | Local setup and production stack | `.env` (copy `.env.example`) drives `make dev` and `make prod-up`; the database password and URL are in no source file; `docker-compose.dev.yml`, `docker-compose.yml` (prod) and `Dockerfile.api` added |
 | Slack bot (13 Nov, `8aa2672`) and the weekly Slack directory pull (Phase 2) | Bot built: DM card per task, status moves and comments in its thread, a channel post with a PDF for bulk and standup additions (`server/slack/`, `docs/SLACK_SETUP.md`); not tried against real Slack. The directory pull is not started; data model carries `accepted_at` and comment `source`; until the pull exists the directory loads from a file (`make db-seed`) |
-| Frontend tests | 198 vitest tests on 10 Nov, later (pure code, error boundary, `services/requests.test.ts` pinning every service route, and component tests for every item in `refdocs/checklist.md` 4.2: team components, dialogs, admin screens, task form and sheet, `DatePicker`, `Select`, login page); `make test` also guards the production bundle. Rest of the component tests in progress (`refdocs/checklist.md` 4.2) |
-| Playwright specs | Set up (19 Oct): `make e2e`, two smoke specs (admin creates a team and reads the audit log; manager adds a task and drags it), on a throwaway database; not part of `make test` |
-| What is left | `refdocs/checklist.md` is the working list for the coming days |
+| Frontend and backend tests | `make test` passes: 296 frontend tests, 1171 backend tests and 5 production bundle checks. |
+| Playwright specs | `make e2e` passes all 8 browser checks on a throwaway database. |
+| What is left | Real Google OAuth and the external standup DB/LLM/Slack integrations still need their credentials and environment for live checks. |
+| Team hierarchy plan | Steps 1–7 and 2b are implemented and checked in `plan/TEAM_HIERARCHY.md`; `make typecheck` and `make e2e` pass. |
 
 ## Switch the frontend to the real API: steps
 
@@ -61,6 +61,28 @@ One part at a time; each part ends with `make typecheck`, `make test` and, once 
 - **Person:** a people-directory entry (name, email, Slack ID). Never signs in; an assignee.
 - **Team:** one manager, a set of people, one board.
 - **Needs a new owner:** an open task whose assignee is inactive or no longer on the team.
+
+## 5 Dec 2026: team hierarchy client and verification
+
+**Summary.** Completed the client and documentation steps in `plan/TEAM_HIERARCHY.md`. Manage has Teams, Users and Audit log tabs; admins and next-level managers can work with their authorized teams and suggestions. The board and Suggestions team selector share the current team choice. Suggestion reruns account for earlier pending, rejected and accepted work, and old-cycle cards clear after newer standups or a successful current-week sync.
+
+**What changed.** Updated the hierarchy client flows, role and team API integration, suggestion lifecycle and prompt safeguards, corresponding unit and browser tests, server/client feature guides, `CLAUDE.md`, and the plan. Historical entries below record earlier state at the time they were written.
+
+**How it was checked.** `make test`: 296 frontend, 1171 backend and 5 production bundle checks passed. `make typecheck` passed. `make e2e`: all 8 Playwright checks passed. `git diff --check` passed.
+
+**Commits.** `d1288e4` Implement team hierarchy backend access; `f9f708c` Add team hierarchy client workflows. The plan and this record are committed separately as documentation.
+
+**Still to do.** Live Google OAuth and integrations with the external standup database, model provider and Slack need their production settings. The implementation commits are listed above; no PR has been created.
+
+## 5 Dec 2026: team slug rule
+
+**Summary.** Step 2b of `plan/TEAM_HIERARCHY.md` is implemented in the current working tree. No commit was made.
+
+**What changed.** Migration `0015` backfills canonical slugs and creates a partial unique index for live teams. Team creation and rename use the client-compatible slug rule, reject duplicate slugs and reserve `manageusers` and `suggestions`. Added service, database and migration coverage; updated the team API and identity docs.
+
+**How it was checked.** `make server-test`: 1152 passed, 0 failed. `git diff --check` printed nothing.
+
+**Not done or not verified.** Migration `0015` has not been applied to a production database. No commit was made. Other team hierarchy steps 4–7 remain open.
 
 ## 3 Dec 2026: rename a team, shorter standup suggestions
 
