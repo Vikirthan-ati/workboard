@@ -100,7 +100,8 @@ def _send(db: Session, row: SlackDm, token: str) -> None:
         row.status, row.last_error = "failed", "The task or its assignee is gone."
         db.commit()
         return
-    text, card = blocks.card(task, person, _reviewer_note(db, task))
+    creator = db.get(Person, task.creator_id) if task.creator_id else None
+    text, card = blocks.card(task, person, _reviewer_note(db, task), creator)
     try:
         channel = client.open_dm(token, person.slack_user_id)
         ts = client.post_message(token, channel, text, card, color=blocks.card_color(task))
@@ -162,7 +163,8 @@ def refresh_card(task_id: uuid.UUID) -> None:
             person = db.get(Person, row.person_id) if row and row.person_id else None
             if row is None or task is None or person is None or not row.dm_channel or not row.message_ts:
                 return
-            text, card = blocks.card(task, person, _reviewer_note(db, task))
+            creator = db.get(Person, task.creator_id) if task.creator_id else None
+            text, card = blocks.card(task, person, _reviewer_note(db, task), creator)
             client.update_message(settings.slack_bot_token, row.dm_channel, row.message_ts, text, card, color=blocks.card_color(task))
     except Exception:  # noqa: BLE001
         logger.exception("Refreshing the DM card for task %s failed", task_id)

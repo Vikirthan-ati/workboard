@@ -80,8 +80,9 @@ def test_a_task_created_on_the_board_dms_the_assignee_and_posts_nothing_in_the_c
     assert res.status_code == 201
     assert slack["channel"] == []
     assert slack["dms"] == ["U0RAVI1234"] and len(cards(slack)) == 1
-    [context] = [b for b in cards(slack)[0]["blocks"] if b["type"] == "context"]
+    context = next(b for b in cards(slack)[0]["blocks"] if b["type"] == "context" and b["elements"][0]["text"].startswith("`P1`"))
     assert context["elements"][0]["text"] == "`P1`  `Design`"  # the project and stage tags under the title
+    assert any(b["type"] == "context" and b["elements"][0]["text"] == "Assigned by: *Asha*" for b in cards(slack)[0]["blocks"])
     fields = [f["text"] for b in cards(slack)[0]["blocks"] for f in b.get("fields", [])]
     assert any(f.startswith("*Created*\n`") for f in fields) and any(f.startswith("*Due*\n`") for f in fields)
 
@@ -98,7 +99,7 @@ def test_a_bulk_upload_posts_one_channel_message_with_a_pdf_and_dms_each_assigne
     [post] = slack["channel"]
     assert post["channel"] == "C0TEST" and post["pdf"].startswith(b"%PDF")
     assert post["filename"] == f"Task-{TODAY.strftime('%d-%b-%Y')}.pdf"
-    assert post["text"].startswith("*Added tasks*")
+    assert post["text"].startswith("*Added tasks · NPI*")
     assert "<@U0RAVI1234> - 2 tasks" in post["text"] and "*Meena* - 1 task" in post["text"]
     assert "Wire harness" not in post["text"]  # the titles are in the PDF only
     assert "see your Slack DM from the Workboard bot" in post["text"]
@@ -114,7 +115,7 @@ def test_the_managers_own_tasks_are_left_out_of_the_channel_post_and_the_pdf(wor
     upload(world, {"Title": "Mine", "Assignee": "asha"}, {"Title": "Ravis", "Assignee": "ravi"})
 
     [post] = slack["channel"]
-    assert "<@U0RAVI1234> - 1 task" in post["text"] and "Asha" not in post["text"]
+    assert "<@U0RAVI1234> - 1 task" in post["text"] and "Assigned by: *Asha*" in post["text"]
     assert in_pdf == ["Ravis"]
 
     slack["channel"].clear()
@@ -145,7 +146,8 @@ def test_adding_standup_suggestions_posts_the_standup_heading_and_dms_the_assign
 
     assert res.status_code == 200, res.text
     [post] = slack["channel"]
-    assert post["text"].startswith("*Tasks from Standup*") and "<@U0RAVI1234> - 2 tasks" in post["text"]
+    assert post["text"].startswith("*Tasks from Standup · NPI*") and "<@U0RAVI1234> - 2 tasks" in post["text"]
+    assert "Assigned by: *Asha*" in post["text"]
     assert len(cards(slack)) == 2
 
 

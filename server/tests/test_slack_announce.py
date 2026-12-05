@@ -71,7 +71,8 @@ def test_a_new_task_is_announced_in_the_teams_channel_with_a_pdf_and_a_tag(db, w
     assert res.status_code == 201
     [post] = slack["posts"]
     assert (post["token"], post["channel"]) == ("xoxb-test", "C0TEST")  # the team's standup channel
-    assert "*Added tasks*" in post["text"]
+    assert "*Added tasks · NPI*" in post["text"]
+    assert "Assigned by: *Asha*" in post["text"]
     assert "<@U0RAVI1234> - 1 task" in post["text"] and "Design weld jig" not in post["text"]
     assert post["pdf"].startswith(b"%PDF") and post["filename"] == f"Task-{TODAY.strftime('%d-%b-%Y')}.pdf"
     assert [r.status for r in outbox(db)] == ["sent"] and outbox(db)[0].sent_at is not None
@@ -102,7 +103,7 @@ def test_several_new_tasks_go_out_as_one_message_numbered_per_person_most_urgent
 
     [post] = slack["posts"]
     text = post["text"]
-    assert "*Added tasks*" in text
+    assert "*Added tasks · NPI*" in text
     assert "*Tasks from Standup*" in messages.announcement([task("x")], messages.HEADING_STANDUP)
     assert "*Meena* - 1 task" in text and "<@U0RAVI1234> - 2 tasks" in text  # a made-up Slack id is not turned into a tag
     assert {r.status for r in outbox(db)} == {"sent"}
@@ -195,6 +196,16 @@ def test_the_message_escapes_a_name_pluralises_and_leaves_out_task_details():
 
     assert "*A&amp;B* - 2 tasks" in text
     assert "Fix" not in text and "Second" not in text and "Slack DM from the Workboard bot" in text
+
+
+def test_announcement_names_the_team_and_tags_who_assigned_it():
+    text = messages.announcement(
+        [task("Fix it")], messages.HEADING_BULK, team_name="NPI <team>",
+        assigned_by_name="Asha", assigned_by_slack_id="UASHA1234",
+    )
+
+    assert text.startswith("*Added tasks · NPI &lt;team&gt;*")
+    assert "Assigned by: <@UASHA1234>" in text
 
 
 def test_people_are_grouped_and_sorted_most_urgent_first_with_no_date_last():

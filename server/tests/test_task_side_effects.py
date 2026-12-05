@@ -48,9 +48,6 @@ def snapshot(db):
 
 REFUSED = [
     # (label, caller, method, path, body)
-    ("admin edits", "admin", "PATCH", "/tasks/{a1}", {"title": "hijacked"}),
-    ("admin moves", "admin", "POST", "/tasks/{a1}/status", {"to": "in_progress"}),
-    ("admin deletes", "admin", "DELETE", "/tasks/{a1}", None),
     ("other manager edits", "omar", "PATCH", "/tasks/{a1}", {"title": "hijacked"}),
     ("other manager moves", "omar", "POST", "/tasks/{a1}/status", {"to": "in_progress"}),
     ("other manager comments", "omar", "POST", "/tasks/{a1}/comments", {"body": "hi"}),
@@ -143,7 +140,10 @@ def test_deleting_a_task_leaves_every_other_task_and_timeline(directory, db, npi
     assert directory.call(npi["asha"], "DELETE", f"/tasks/{ids['a1']}").status_code == 204
 
     tasks, timeline = snapshot(db)
-    assert tasks == others_before and timeline == timeline_before
+    # The deleted task is hidden; every other task and its timeline are untouched.
+    # a1's timeline entries survive the soft delete (they are needed for a restore).
+    assert tasks == others_before
+    assert [e for e in timeline if e[0] != ids["a1"]] == timeline_before
 
 
 def test_editing_the_title_changes_nothing_else_about_the_task(directory, db, npi, world):
@@ -169,8 +169,33 @@ def test_deleting_a_team_erases_its_tasks_and_only_its_tasks(directory, db, admi
 
     assert res.status_code == 204
     tasks, timeline = snapshot(db)
-    assert tasks == npi_before and timeline == npi_timeline
-    assert db.query(TaskActivity).filter(TaskActivity.task_id.in_(qa_ids)).count() == 0
+    # QA tasks are soft-deleted and hidden; NPI tasks are untouched.
+    # QA task-activity entries survive (append-only; needed for a restore of the team and its tasks).
+    assert tasks == npi_before
+    assert [e for e in timeline if e[0] not in qa_ids] == npi_timeline
+
+
+def test_a_soft_deleted_task_does_not_appear_on_the_board(directory, db, npi, world):
+    """The global is_deleted filter covers board queries; this test proves it end-to-end."""
+    a1 = world["ids"]["a1"]
+    board_before = {c["id"] for c in directory.call(npi["asha"], "GET", "/board").json()["tasks"]}
+    assert a1 in board_before
+
+    assert directory.call(npi["asha"], "DELETE", f"/tasks/{a1}").status_code == 204
+
+    board_after = {c["id"] for c in directory.call(npi["asha"], "GET", "/board").json()["tasks"]}
+    assert a1 not in board_after
+
+
+def test_a_soft_deleted_team_is_not_visible_to_the_admin(directory, db, admin, npi, world):
+    """GET /teams returns only live teams after a soft delete."""
+    team_id = world["qa"]["id"]
+    assert any(t["id"] == team_id for t in directory.call(admin, "GET", "/teams").json())
+
+    directory.call(admin, "DELETE", f"/teams/{team_id}", json={"confirm_name": "QA", "reason": "wound up"})
+
+    teams_after = directory.call(admin, "GET", "/teams").json()
+    assert not any(t["id"] == team_id for t in teams_after)
 
 
 def test_taking_someone_off_the_team_keeps_their_tasks_exactly_as_they_were(directory, db, npi, world):

@@ -6,6 +6,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database.config import Base
+from models.soft_delete import SoftDelete, deleted_in_step
 
 SUGGESTION_STATES = ("pending", "approved", "rejected")
 SUGGESTION_KINDS = ("blocker", "deadline", "handover", "carry_over", "new")
@@ -16,7 +17,7 @@ def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} in ({', '.join(repr(v) for v in values)})"
 
 
-class TaskSuggestion(Base):
+class TaskSuggestion(SoftDelete, Base):
     """A task proposed from one person's standup. Only approving it creates a task (`task_id`); until then it is not on
     any board. `source_submission_id` is the standup app's id for the submission (not a foreign key: that database is
     theirs), and `evidence_quote` is the exact line of that submission that supports it."""
@@ -49,12 +50,16 @@ class TaskSuggestion(Base):
     # When it last became pending, approved or rejected: the 3-day clean-up of pending and rejected ones counts from here.
     state_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"))
+    # Who approved or rejected it: more than one person (manager, lead, admin) can.
+    decided_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("people.id", ondelete="SET NULL"))
 
     model: Mapped[str] = mapped_column(String)
     prompt_hash: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (
+        deleted_in_step("task_suggestions"),
         CheckConstraint(_in("state", SUGGESTION_STATES), name="ck_task_suggestions_state"),
         CheckConstraint(_in("kind", SUGGESTION_KINDS), name="ck_task_suggestions_kind"),
         CheckConstraint(_in("priority", SUGGESTION_PRIORITIES), name="ck_task_suggestions_priority"),
@@ -65,8 +70,8 @@ class TaskSuggestion(Base):
 
 class StandupRead(Base):
     """A submission we have already read for a team, with a hash of its text. A resubmission overwrites the standup
-    app's row without changing its created_at, so a changed hash is how an edit is noticed; an unchanged one is skipped,
-    including one that produced no suggestions."""
+    app's row without changing its created_at, so a changed hash is how an edit is noticed. Manual Suggest can re-read an
+    unchanged submission; the scheduled job skips it, including one that produced no suggestions."""
 
     __tablename__ = "standup_reads"
 

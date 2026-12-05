@@ -8,6 +8,8 @@ from database.config import Base
 
 ROLE_MEMBER = "member"
 ROLE_MANAGER = "manager"
+# Sits on no team and leads any number of them (the team_leads table).
+ROLE_NEXT_LEVEL = "next_level"
 
 
 class Person(Base):
@@ -33,14 +35,25 @@ class Person(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     team = relationship("Team", foreign_keys=[team_id], lazy="joined")
+    # The live team_leads rows. Loaded on first use only, so people who lead nothing never pay for the query.
+    leads = relationship(
+        "TeamLead", primaryjoin="and_(TeamLead.person_id == Person.id, TeamLead.is_deleted.is_(False))",
+        viewonly=True, lazy="select",
+    )
 
     __table_args__ = (
-        CheckConstraint("role in ('member', 'manager')", name="ck_people_role"),
+        CheckConstraint("role in ('member', 'manager', 'next_level')", name="ck_people_role"),
+        CheckConstraint("role <> 'next_level' OR team_id IS NULL", name="ck_people_next_level_no_team"),
         # The allowed domain is app config (ALLOWED_EMAIL_DOMAIN), so only the case is checked here.
         CheckConstraint("email = lower(email)", name="ck_people_email_lower"),
         # At most one manager-role person per team (the "demote the old one first" order in the service keeps this satisfied).
         Index("uq_people_one_manager_per_team", "team_id", unique=True, postgresql_where=text("role = 'manager'")),
     )
+
+    @property
+    def lead_team_ids(self) -> set[uuid.UUID]:
+        """The teams a next-level manager leads; empty for everyone else."""
+        return {lead.team_id for lead in self.leads} if self.role == ROLE_NEXT_LEVEL else set()
 
     @property
     def team_name(self) -> str | None:

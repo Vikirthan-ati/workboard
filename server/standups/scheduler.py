@@ -6,7 +6,7 @@ a long-lived process beside the API:
 
     make scheduler-dev        (or: python -m standups.scheduler from server/)
 
-At each time it reads every team that has a standup channel (the same read as the Sync button: posts already read and
+At each time it reads every team that has people (the same read as the Sync button: posts already read and
 unchanged are skipped, so a run with nothing new costs no model calls) and proposes suggestions for the manager to review.
 It never creates a task. A newer standup replaces the person's older pending suggestions, so the schedule should include
 the time the new week's standups are posted. An empty schedule makes it idle; the production stack runs it as the
@@ -26,16 +26,18 @@ from sqlalchemy import select
 from core.config import get_settings
 from core.schedule import next_run, parse_schedule
 from database.config import SessionLocal
-from models import Team
+from models import Person, Team
 from standups.services import sync
 
 logger = logging.getLogger(__name__)
 
 def sync_all_teams() -> None:
-    """One scheduled run: every team with a standup channel, one at a time. A team that fails (the model is down, the
+    """One scheduled run: every team with people, one at a time. A team that fails (the model is down, the
     standup database is unreachable) is logged and the next team still runs."""
     with SessionLocal() as db:
-        team_ids = list(db.scalars(select(Team.id).where(Team.standup_channel_id.is_not(None)).order_by(Team.name)))
+        team_ids = list(db.scalars(
+            select(Team.id).join(Person, Person.team_id == Team.id).distinct().order_by(Team.id)
+        ))
     for team_id in team_ids:
         try:
             with SessionLocal() as db:

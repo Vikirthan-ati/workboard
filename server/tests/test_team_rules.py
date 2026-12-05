@@ -1,4 +1,6 @@
 """Edge cases of creating teams and changing managers: who is refused, and that a refusal changes nothing."""
+import pytest
+
 from sqlalchemy import select
 
 from models import AccessAuditLog, Team
@@ -74,6 +76,38 @@ def test_a_refused_create_does_not_promote_the_person(directory, admin, db):
     db.refresh(ravi)
     assert ravi.role == "member" and ravi.team_id is None
     assert db.scalar(select(AccessAuditLog).where(AccessAuditLog.person_id == ravi.id)) is None
+
+
+def test_team_slug_collisions_are_rejected(directory, admin):
+    make_team(directory, admin, "A B", directory.person("Asha"))
+    response = directory.call(
+        admin,
+        "POST",
+        "/teams",
+        json={"name": "A-B", "initial_manager_person_id": str(directory.person("Ravi").id), "reason": "r", "standup_channel_id": "C0AB"},
+    )
+    assert response.status_code == 409 and codes(response) == "team_name_taken"
+
+
+@pytest.mark.parametrize("name", ["ManageUsers", "Suggestions"])
+def test_reserved_team_slugs_are_rejected_on_create(directory, admin, name):
+    response = directory.call(
+        admin,
+        "POST",
+        "/teams",
+        json={"name": name, "initial_manager_person_id": str(directory.person("Asha").id), "reason": "r", "standup_channel_id": "C0RS"},
+    )
+    assert response.status_code == 422 and codes(response) == "team_name_reserved"
+
+
+def test_symbol_only_team_name_is_rejected(directory, admin):
+    response = directory.call(
+        admin,
+        "POST",
+        "/teams",
+        json={"name": "!!!", "initial_manager_person_id": str(directory.person("Asha").id), "reason": "r", "standup_channel_id": "C0SY"},
+    )
+    assert response.status_code == 422 and codes(response) == "name_required"
 
 
 def test_an_admin_on_no_team_can_start_a_team_and_stays_admin(directory, admin):

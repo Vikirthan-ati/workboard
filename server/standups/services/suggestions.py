@@ -140,6 +140,36 @@ def delete_older_uncommitted(db: Session, team_id: uuid.UUID, person_id: uuid.UU
     ))
 
 
+def move_person_suggestions(db: Session, person_id: uuid.UUID, team_id: uuid.UUID | None) -> None:
+    """Move a person's pending and rejected suggestions with them; approved suggestions stay with their tasks.
+
+    With no destination, pending and rejected suggestions are removed. If the new team already has the same suggestion
+    for that standup, keep its existing row and remove the duplicate so the unique rule remains satisfied.
+    The caller commits as part of the membership or role change.
+    """
+    query = select(TaskSuggestion).where(
+        TaskSuggestion.person_id == person_id,
+        TaskSuggestion.state.in_(("pending", "rejected")),
+    ).with_for_update()
+    suggestions = list(db.scalars(query))
+    if team_id is None:
+        for suggestion in suggestions:
+            db.delete(suggestion)
+        return
+
+    for suggestion in suggestions:
+        duplicate_id = db.scalar(select(TaskSuggestion.id).where(
+            TaskSuggestion.team_id == team_id,
+            TaskSuggestion.source_submission_id == suggestion.source_submission_id,
+            TaskSuggestion.title_key == suggestion.title_key,
+            TaskSuggestion.id != suggestion.id,
+        ))
+        if duplicate_id is not None:
+            db.delete(suggestion)
+        else:
+            suggestion.team_id = team_id
+
+
 def _get(db: Session, suggestion_id: uuid.UUID) -> tuple[TaskSuggestion, Team]:
     suggestion = db.scalar(select(TaskSuggestion).where(TaskSuggestion.id == suggestion_id).with_for_update())
     if suggestion is None:

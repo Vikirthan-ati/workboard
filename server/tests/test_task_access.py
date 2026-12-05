@@ -1,6 +1,6 @@
 """Who may call each task endpoint, every kind of caller against every endpoint (the tasks counterpart of
-test_access_matrix.py). The point is the refusals: another team's manager, an admin who only reads, a person who
-cannot sign in, and nobody at all must each be turned away, and the owner must get through."""
+test_access_matrix.py). The point is the refusals: another team's manager, a person who cannot sign in, and nobody
+at all must each be turned away, and the team's own manager and any admin must get through."""
 import json
 
 import pytest
@@ -29,13 +29,13 @@ CASES = [
     ("read a task", "GET", "/tasks/{task}", None,
      dict(anon=401, plain_member=403, other_manager=403, own_manager=200, admin=200)),
     ("edit a task", "PATCH", "/tasks/{task}", {"title": "New title"},
-     dict(anon=401, plain_member=403, other_manager=403, own_manager=200, admin=403)),
+     dict(anon=401, plain_member=403, other_manager=403, own_manager=200, admin=200)),
     ("move a task", "POST", "/tasks/{task}/status", {"to": "in_progress"},
-     dict(anon=401, plain_member=403, other_manager=403, own_manager=200, admin=403)),
+     dict(anon=401, plain_member=403, other_manager=403, own_manager=200, admin=200)),
     ("comment on a task", "POST", "/tasks/{task}/comments", {"body": "Parts arrive Monday"},
-     dict(anon=401, plain_member=403, other_manager=403, own_manager=201, admin=201)),  # an admin may comment on any board
+     dict(anon=401, plain_member=403, other_manager=403, own_manager=201, admin=201)),
     ("delete a task", "DELETE", "/tasks/{task}", None,
-     dict(anon=401, plain_member=403, other_manager=403, own_manager=204, admin=403)),
+     dict(anon=401, plain_member=403, other_manager=403, own_manager=204, admin=204)),
 ]
 
 
@@ -66,8 +66,8 @@ def test_another_teams_manager_cannot_put_a_task_on_this_team_by_naming_its_id(d
 
     res = directory.call(omar, "POST", "/tasks", json=body)
 
-    # Omar's task would land on his own team, so Ravi (NPI) is not a valid assignee; `team_id` is not even a field.
-    assert (res.status_code, res.json()["detail"]["code"]) == (422, "invalid_assignee")
+    # Naming NPI explicitly is allowed only to an admin or a lead for that team.
+    assert (res.status_code, res.json()["detail"]["code"]) == (403, "forbidden")
 
 
 def test_a_manager_cannot_reassign_a_task_to_someone_on_another_team(directory, npi, world):

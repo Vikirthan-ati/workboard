@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from models import Person, Task
 from security.authorization import ASSIGNEE_REASON_STATUSES, ASSIGNEE_STATUSES, assignee_transitions_for, can_assignee_comment
+from slack import messages
 from slack.messages import escape
 from tasks.rules import is_due_soon, is_overdue
 
@@ -69,7 +70,12 @@ def needs_reason(to: str) -> bool:
     return to in ASSIGNEE_REASON_STATUSES
 
 
-def card(task: Task, assignee: Person, reviewer_note: tuple[str, str] | None = None) -> tuple[str, list[dict]]:
+def card(
+    task: Task,
+    assignee: Person,
+    reviewer_note: tuple[str, str] | None = None,
+    creator: Person | None = None,
+) -> tuple[str, list[dict]]:
     """(text for notifications, blocks) for the task's DM card in its current state. `reviewer_note` is (who, remarks) of the
     manager's last Done entry, shown once the task is locked."""
     status = STATUS_LABEL.get(task.status, task.status)
@@ -91,6 +97,11 @@ def card(task: Task, assignee: Person, reviewer_note: tuple[str, str] | None = N
             ],
         },
     ]
+    assigned_by = messages.person_ref(creator.name, creator.slack_user_id) if creator else "*a manager*"
+    blocks.append({
+        "type": "context",
+        "elements": [{"type": "mrkdwn", "text": f"Assigned by: {assigned_by}"}],
+    })
     if controls := _controls(task, assignee):
         blocks.append({"type": "actions", "block_id": f"wb_actions_{task.id}", "elements": controls})
     if task.status == "review":

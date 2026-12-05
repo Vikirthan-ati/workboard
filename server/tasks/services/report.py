@@ -29,11 +29,12 @@ def _ratio(part: int, whole: int) -> float | None:
 
 
 def report_counts(tasks: list[Task], window: Window | None, today: date) -> schemas.ReportCounts:
-    """shortcut: completion_rate can pass 100% in a period (work created earlier, closed now), fine for a report."""
+    """Completion is the closed-to-created ratio, capped at 100% so it remains a percentage."""
     assigned = [t for t in tasks if _in(t.created_at, window)]
     done = [t for t in tasks if t.status == "done" and _in(t.closed_at, window)]
     with_due = [t for t in done if t.due_at is not None]
     days_to_close = [(_day(t.closed_at) - _day(t.created_at)).days for t in done]
+    completion = _ratio(len(done), len(assigned))
     return schemas.ReportCounts(
         todo=sum(t.status == "todo" for t in tasks),
         in_progress=sum(t.status == "in_progress" for t in tasks),
@@ -43,7 +44,7 @@ def report_counts(tasks: list[Task], window: Window | None, today: date) -> sche
         assigned=len(assigned),
         done=len(done),
         returned=sum(t.returned_count for t in assigned),
-        completion_rate=_ratio(len(done), len(assigned)),
+        completion_rate=min(completion, 1.0) if completion is not None else None,
         on_time_rate=_ratio(sum(_day(t.closed_at) <= t.due_at for t in with_due), len(with_due)),
         avg_days_to_close=sum(days_to_close) / len(days_to_close) if days_to_close else None,
     )

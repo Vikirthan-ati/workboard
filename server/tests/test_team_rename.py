@@ -1,4 +1,6 @@
 """Renaming a team: an admin or the team's own manager; every rename is audited."""
+import pytest
+
 from sqlalchemy import select
 
 from models import AccessAuditLog
@@ -35,3 +37,20 @@ def test_a_rename_needs_a_new_unused_name(directory, admin):
     codes = [rename(directory, admin, team, n).json()["detail"]["code"] for n in ("NPI", "  ", "VALIDATION")]
     assert codes == ["same_name", "name_required", "team_name_taken"]
     assert rename(directory, admin, team, "npi").status_code == 200  # a change of case only is allowed
+
+
+def test_rename_rejects_a_slug_collision(directory, admin):
+    team = make_team(directory, admin, "NPI", directory.person("Asha"))
+    make_team(directory, admin, "A B", directory.person("Ravi"))
+
+    response = rename(directory, admin, team, "A-B")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "team_name_taken"
+
+
+@pytest.mark.parametrize("name", ["ManageUsers", "Suggestions"])
+def test_rename_rejects_reserved_slugs(directory, admin, name):
+    team = make_team(directory, admin, "NPI", directory.person("Asha"))
+    response = rename(directory, admin, team, name)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "team_name_reserved"

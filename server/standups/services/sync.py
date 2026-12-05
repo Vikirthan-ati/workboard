@@ -1,11 +1,11 @@
-"""Read a team's standup channel and store the tasks it suggests.
+"""Read team members' standups from any channel and store the tasks they suggest.
 
 A command: it checks who is asking, writes, and returns nothing (the caller reads the suggestions with a query).
 It commits once per submission, not once per run, because every submission costs a model call and a failure half way
 must not throw away the ones already paid for. A submission is recorded as read only after its suggestions are saved,
 so one that failed is tried again on the next sync.
 
-Only people on the team are read, matched to the standup app's persons by Slack id, then by email.
+Only people on the team are read, matched across channels by Slack id, with email as a fallback.
 """
 import hashlib
 import uuid
@@ -21,7 +21,7 @@ from models import Person, StandupRead, Task, TaskSuggestion, Team
 from security.authorization import require_sync_standups
 from standups.llm import extract, prompt
 from standups.services import suggestions as suggestions_service
-from standups.services.matching import person_matcher
+from standups.services.matching import person_matcher, team_submissions
 from standups.standup_db import reader
 from standups.states import week_start
 
@@ -29,7 +29,7 @@ STATUS_LABEL = {"todo": "To Do", "in_progress": "In Progress", "blocked": "Block
 
 
 def sync_team(db: Session, actor: Person, team_id: uuid.UUID) -> None:
-    """Read the team's standup channel (no model call): check the standup database can be read, drop suggestions past
+    """Read the team's members' submissions (no model call): check the standup database can be read, drop suggestions past
     their keep time and record the look as the team's "Last sync"."""
     team = get_team(db, team_id)
     require_sync_standups(actor, team)
@@ -37,11 +37,11 @@ def sync_team(db: Session, actor: Person, team_id: uuid.UUID) -> None:
 
 
 def suggest_team(db: Session, actor: Person, team_id: uuid.UUID, person_id: uuid.UUID | None = None) -> None:
-    """Ask the model for tasks from the team's standup posts. With `person_id`, only that person's posts, so a manager can
-    go one person at a time (one model call at a time, and one failure or rate limit costs only that person)."""
+    """Ask the model for tasks from the team's standup posts. Manual requests may be repeated for unchanged posts.
+    With `person_id`, only that person's posts, so a manager can go one person at a time."""
     team = get_team(db, team_id)
     require_sync_standups(actor, team)
-    _suggest(db, team, person_id)
+    _suggest(db, team, person_id, force=True)
 
 
 def sync_team_scheduled(db: Session, team_id: uuid.UUID) -> None:
@@ -53,17 +53,14 @@ def sync_team_scheduled(db: Session, team_id: uuid.UUID) -> None:
 
 
 def _read(db: Session, team: Team) -> None:
-    if not team.standup_channel_id:
-        raise AppError("standup_channel_not_set", "This team has no standup channel yet. Ask an admin to set one.", 409)
-    reader.list_submissions(team.standup_channel_id, week_start(date.today()))  # raises when the standup database is not set up
+    members = list(db.scalars(select(Person).where(Person.team_id == team.id)))
+    team_submissions(members, week_start(date.today()))  # raises when the standup database is not set up
     suggestions_service.expire(db, team.id)
     team.standup_synced_at = datetime.now(timezone.utc)
     db.commit()
 
 
-def _suggest(db: Session, team: Team, person_id: uuid.UUID | None) -> None:
-    if not team.standup_channel_id:
-        raise AppError("standup_channel_not_set", "This team has no standup channel yet. Ask an admin to set one.", 409)
+def _suggest(db: Session, team: Team, person_id: uuid.UUID | None, *, force: bool = False) -> None:
     members = list(db.scalars(select(Person).where(Person.team_id == team.id)))
     if person_id is not None and not any(m.id == person_id for m in members):
         raise AppError("person_not_on_team", "That person is not on this team.", 404)
@@ -72,19 +69,19 @@ def _suggest(db: Session, team: Team, person_id: uuid.UUID | None) -> None:
     suggestions_service.expire(db, team.id)
     match = person_matcher(members)
 
-    for sub in reader.list_submissions(team.standup_channel_id, week_start(today)):  # this week's standups only
+    for sub in team_submissions(members, week_start(today)):
         person = match(sub)
         if person is None or (person_id is not None and person.id != person_id):
             continue
         digest = _hash(sub)
         read = db.scalar(select(StandupRead).where(StandupRead.team_id == team.id, StandupRead.source_submission_id == sub.id))
-        if read is not None and read.content_hash == digest:
+        if not force and read is not None and read.content_hash == digest:
             continue
 
         # The person's older pending suggestions go first, so the model does not skip this week's work as "already tracked".
         suggestions_service.delete_older_uncommitted(db, team.id, person.id, sub.standup_date)
         try:
-            suggestions = extract.extract(sub, _tracked(db, team.id, person))
+            suggestions = extract.extract(sub, _tracked(db, team.id, person, week_start(sub.standup_date)))
         except AppError:
             db.rollback()  # a failed model call must not cost the person their old suggestions
             raise
@@ -117,16 +114,21 @@ def _hash(sub: reader.Submission) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _tracked(db: Session, team_id: uuid.UUID, person: Person) -> list[extract.Tracked]:
-    """The team's open tasks and the suggestions still waiting, so the model does not propose them again."""
+def _tracked(db: Session, team_id: uuid.UUID, person: Person, since: date) -> list[extract.Tracked]:
+    """The team's open tasks and this week's suggestions, including rejected and added work, to prevent rerun duplicates."""
     names = {p.id: p.name for p in db.scalars(select(Person).where(Person.team_id == team_id))}
     tracked = [
         extract.Tracked(t.title, STATUS_LABEL[t.status], names.get(t.assignee_id, "nobody"), t.assignee_id == person.id)
         for t in db.scalars(select(Task).where(Task.team_id == team_id, Task.status != "done").order_by(Task.created_at))
     ]
     tracked += [
-        extract.Tracked(s.title, "suggestion waiting", names.get(s.person_id, "nobody"), s.person_id == person.id)
-        for s in db.scalars(select(TaskSuggestion).where(TaskSuggestion.team_id == team_id, TaskSuggestion.state == "pending"))
+        extract.Tracked(
+            s.title,
+            {"pending": "suggestion waiting", "rejected": "previously rejected suggestion", "approved": "already added suggestion"}[s.state],
+            names.get(s.person_id, "nobody"),
+            s.person_id == person.id,
+        )
+        for s in db.scalars(select(TaskSuggestion).where(TaskSuggestion.team_id == team_id, TaskSuggestion.standup_date >= since))
     ]
     return tracked
 

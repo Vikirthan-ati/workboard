@@ -125,16 +125,25 @@ def test_a_rejected_update_changes_nothing(db, npi):
     assert task(db, task_id).title == "Wire harness"
 
 
-def test_only_the_teams_manager_can_update_move_or_delete_and_a_plain_member_cannot_comment(db, npi, admin):
+def test_an_admin_can_update_move_and_delete_any_teams_task(db, npi, admin):
     task_id = make(db, npi)
 
-    for who in (admin, npi["ravi"]):
-        with refused("forbidden"):
-            commands.update_task(db, who, task_id, {"title": "x"})
-        with refused("forbidden"):
-            commands.delete_task(db, who, task_id)
-        with refused("forbidden"):
-            commands.move_task(db, who, task_id, "in_progress", None)
+    commands.update_task(db, admin, task_id, {"title": "Edited by admin"})
+    commands.move_task(db, admin, task_id, "in_progress", None)
+    assert task(db, task_id).title == "Edited by admin" and task(db, task_id).status == "in_progress"
+    commands.delete_task(db, admin, task_id)
+    assert task(db, task_id) is None
+
+
+def test_a_plain_member_cannot_update_move_delete_or_comment(db, npi):
+    task_id = make(db, npi)
+
+    with refused("forbidden"):
+        commands.update_task(db, npi["ravi"], task_id, {"title": "x"})
+    with refused("forbidden"):
+        commands.delete_task(db, npi["ravi"], task_id)
+    with refused("forbidden"):
+        commands.move_task(db, npi["ravi"], task_id, "in_progress", None)
     with refused("forbidden"):
         commands.add_comment(db, npi["ravi"], task_id, uuid.uuid4(), "hello")
     assert kinds(db, task_id) == ["created"]
@@ -161,8 +170,8 @@ def test_delete_removes_the_task_and_its_timeline_while_to_do_or_in_progress(db,
 
         commands.delete_task(db, npi["asha"], task_id)
 
-        assert task(db, task_id) is None
-        assert timeline(db, task_id) == []
+        assert task(db, task_id) is None             # hidden by soft-delete filter
+        assert len(timeline(db, task_id)) > 0        # kept intact for a possible restore
 
 
 def audit_rows(db, action: str):
