@@ -29,17 +29,24 @@ function load(key: string): View {
  */
 export function useBoardParams(teamId: string | null = null) {
   const key = `wb_board:${teamId ?? 'own'}`;
-  const [view, setView] = useState<View>(() => load(key));
+  const [stored, setStored] = useState(() => ({ key, view: load(key) }));
+  // Switch to that team's saved filters synchronously with the team id, so a task sheet from the previous board
+  // is never queried against the new page while its data is transitioning.
+  const view = stored.key === key ? stored.view : load(key);
 
   useEffect(() => {
+    if (stored.key !== key) {
+      setStored({ key, view: load(key) });
+      return;
+    }
     try {
       sessionStorage.setItem(key, JSON.stringify(view));
     } catch {
       /* storage blocked: the view just won't survive a refresh */
     }
-  }, [key, view]);
+  }, [key, stored, view]);
 
-  const patch = (changes: Partial<View>) => setView((v) => ({ ...v, ...changes }));
+  const patch = (changes: Partial<View>) => setStored((s) => ({ key, view: { ...(s.key === key ? s.view : view), ...changes } }));
 
   // Admins pick a team (the `/boards/<team-name>` path, resolved by the caller); for a manager the server always answers with their own.
   const query: BoardQuery = useMemo(

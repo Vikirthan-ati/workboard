@@ -56,8 +56,8 @@ export function AppShell() {
     items.push({ label: 'My board', icon: SquaresFour, onClick: () => navigate('/') });
     items.push({ label: 'My team', icon: UsersThree, onClick: () => navigate('/team') });
   }
-  if (me.isAdmin) {
-    items.push({ label: 'Teams', icon: ShieldCheck, onClick: () => navigate('/admin') });
+  if (me.isAdmin || me.isNextLevel) {
+    items.push({ label: 'Manage', icon: ShieldCheck, onClick: () => navigate('/admin') });
     // An admin who runs a team has their own board at home, so this one is named for the other teams'.
     items.push({ label: me.team ? 'Other teams’ boards' : 'Team boards', icon: Eye, onClick: () => navigate('/boards') });
   }
@@ -90,7 +90,7 @@ export function AppShell() {
 
           {/* The logo is the way back to the board. Admin tools live in the user menu, beside the theme toggle. */}
           <div className="ml-auto flex items-center gap-3">
-            {(me.isManager || me.isAdmin) && <CountLink to="/suggestions" label="Suggestions" count={suggestionCount.data ?? 0} always />}
+            {(me.isManager || me.isAdmin || me.isNextLevel) && <CountLink to="/suggestions" label="Suggestions" count={suggestionCount.data ?? 0} always />}
             <ThemeToggle />
             {me && (
               <Menu

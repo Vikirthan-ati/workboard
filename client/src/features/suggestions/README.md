@@ -1,14 +1,14 @@
 # suggestions
 
-Tasks proposed from the team's standup posts, for the manager to review. Sync reads the team's standup channel (set by an admin on the team) and shows each person's latest post; Suggest, one person at a time, asks a language model which tasks are worth tracking and stores them as suggestions. Nothing is on the board until the manager adds it. The server owns every rule (who may do what, the 3-day keep time, what a task needs); this feature only calls the API and shows what comes back. Server side: `server/standups/README.md`.
+Tasks proposed from the team's standup posts, for an authorized manager, next-level manager or admin to review. Posts are matched to people by Slack ID across channels, with email fallback only when the standup entry has no Slack ID. Sync checks for this week's posts without calling the model; Suggest can be run repeatedly for a person or the whole selected team. Nothing is on the board until a reviewer adds it. Previous cards are hidden when a newer post is visible or after a successful current-week sync; approved suggestions remain attached to their board tasks. The server owns every permission and lifecycle rule. Server side: `server/standups/README.md`.
 
-Built so far: the data layer (below). The page, the header link and the dialogs are next, from `docs/mockups/suggestions.html`.
+The Suggestions page shares the selected team with the Board. Admins and next-level managers can choose a team; a team manager sees their own team. Suggestions remain read-only in the client where the caller cannot act.
 
 ## Endpoints used (all real, see `server/standups/README.md`)
 
 | Method and path | Where it is called | What it does |
 |---|---|---|
-| `GET /api/teams/{id}/suggestions` | `services/standups.ts` `getSuggestions`, `hooks/useSuggestions.ts` `useSuggestions`, `usePendingSuggestionCount` | Each person with their latest standup (three sections) and suggestions |
+| `GET /api/teams/{id}/suggestions` | `services/standups.ts` `getSuggestions`, `hooks/useSuggestions.ts` `useSuggestions`, `usePendingSuggestionCount` | Selected team's people, latest standups and suggestions |
 | `POST /api/teams/{id}/suggestions/sync` | `syncSuggestions`, `useSyncSuggestions` | The page's **Sync** button: read the channel (no model call), record "Last sync", return the page |
 | `POST /api/teams/{id}/suggestions/suggest?person_id=` | `suggestTasks`, `useSuggestTasks` | The top **Suggest** button (everyone) and the per-person **Suggest for <name>** button: run the model on the posts, return the page |
 | `POST /api/teams/{id}/suggestions/add` | `addSuggestions`, `useAddSuggestions` | Create a task from each chosen suggestion (all or nothing); also refreshes the board. Every task needs a due date: the Add dialog shows a required date picker per ticked suggestion (its own date, or empty, or one that has passed), Create stays disabled until each has one, and the dates are sent by suggestion id. The server refuses an add without them. |
@@ -16,9 +16,9 @@ Built so far: the data layer (below). The page, the header link and the dialogs 
 | `POST /api/suggestions/{id}/reject` | `rejectSuggestion`, `useRejectSuggestion` | Reject (restorable for 3 days) |
 | `POST /api/suggestions/{id}/restore` | `restoreSuggestion`, `useRestoreSuggestion` | Bring back a rejected one |
 
-The channel picker uses `GET /api/standups/channels` (`getStandupChannels`, `features/admin`): the standup app's own channel list, read live from its database, and refreshed after every sync so a newly added channel appears. A typed channel id shows its name through `GET /api/standups/channels/{id}` (`getChannelName`, `useChannelName`).
+The team Slack-channel picker uses `GET /api/standups/channels` (`getStandupChannels`, `features/admin`) for Pull from Slack and team announcements. Suggestions read a person's post across standup channels and do not depend on the team's mapped channel.
 
-Who sees what: a manager sees their own team and can sync, tick, edit, reject, restore and add. An admin picks any team from a dropdown and sees it read-only, but may press Sync (to check the standup connection); the server enforces both (`security/authorization.py`, `can_sync_standups`). A person with no post this week (an earlier week's standup is never read or shown) reads "Standup not found · checked <date>" once a sync has run, "Not synced yet" before.
+Who sees what: the team's manager, a next-level manager leading that team, and an admin can read it; authorized reviewers can sync, suggest, edit, reject, restore and add. The server checks each team. A person with no post this week sees "Standup not found · checked <date>" after a successful sync, or "Not synced yet" before. Newer posts and a successful weekly sync clear old cards from the page, including accepted cards; accepted tasks remain on the board.
 
 ## Folder map
 

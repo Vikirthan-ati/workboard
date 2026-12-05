@@ -13,13 +13,13 @@ describe('PeopleFilters', () => {
     expect(onSearch).toHaveBeenNthCalledWith(2, 'n'); // controlled: the value prop did not change
   });
 
-  it('shows the selected role and offers all four', async () => {
+  it('shows the selected role and offers all five', async () => {
     const onRole = vi.fn();
     render(<PeopleFilters search="" onSearch={() => {}} role="manager" onRole={onRole} />);
     const trigger = screen.getByRole('combobox', { name: 'Filter by role' });
     expect(trigger).toHaveTextContent('Managers');
     await userEvent.click(trigger);
-    expect(await screen.findAllByRole('option')).toHaveLength(4);
+    expect(await screen.findAllByRole('option')).toHaveLength(5);
     await userEvent.click(screen.getByRole('option', { name: 'Admins' }));
     expect(onRole).toHaveBeenCalledWith('admin');
   });

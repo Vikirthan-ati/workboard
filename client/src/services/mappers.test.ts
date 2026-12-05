@@ -61,7 +61,6 @@ describe('server suggestions page -> client', () => {
 
   it('maps people, their standup (or none) and each suggestion to camelCase', () => {
     const page = mapSuggestionsPage({
-      standup_channel_id: 'C0NPI',
       last_synced_at: '2026-11-13T09:42:00Z',
       standup_problem: 'unreadable',
       people: [
@@ -74,10 +73,9 @@ describe('server suggestions page -> client', () => {
       ],
     });
 
-    expect(page.standupChannelId).toBe('C0NPI');
     expect(page.lastSyncedAt).toBe('2026-11-13T09:42:00Z');
     expect(page.standupProblem).toBe('unreadable');
-    expect(mapSuggestionsPage({ standup_channel_id: null, last_synced_at: null, standup_problem: 'something new', people: [] }).standupProblem).toBeNull();
+    expect(mapSuggestionsPage({ last_synced_at: null, standup_problem: 'something new', people: [] }).standupProblem).toBeNull();
     expect(page.people[0].person).toEqual({ id: 'p-ravi', displayName: 'Ravi', email: 'ravi@atimotors.com', role: 'member' });
     expect(page.people[0].standup).toEqual({
       date: '2026-11-09', postedAt: '2026-11-11T04:09:21Z', lateReply: true, lastWeek: '- a', thisWeek: '- b', blockers: null, message: null,

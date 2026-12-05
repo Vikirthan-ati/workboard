@@ -1,11 +1,12 @@
 import type { PersonRecord } from '../../app/types/types';
 
-export type RoleFilter = 'all' | 'manager' | 'member' | 'admin';
+export type RoleFilter = 'all' | 'manager' | 'member' | 'next_level' | 'admin';
 
 export const ROLE_FILTER_LABEL: Record<RoleFilter, string> = {
   all: 'All roles',
   manager: 'Managers',
   member: 'Members',
+  next_level: 'Next-level managers',
   admin: 'Admins',
 };
 

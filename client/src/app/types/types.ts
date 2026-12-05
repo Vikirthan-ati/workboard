@@ -192,6 +192,9 @@ export interface Me {
   isAdmin: boolean;
   /** True when the user runs an active team. */
   isManager: boolean;
+  /** A next-level manager leads one or more teams but does not run one team. */
+  isNextLevel?: boolean;
+  leadTeamIds?: string[];
   /** Null: runs no team. Admins can still read every team's board, read-only. */
   team: MyTeam | null;
   /** Active people on the viewer's team: who a task can be assigned to. */
@@ -290,6 +293,8 @@ export interface TaskInput {
   priority: Priority;
   dueAt: string | null;
   assigneeId: string;
+  /** Explicit target for admins and next-level managers on a selected team board. */
+  teamId?: string;
   /** `null` clears it on an edit; left out, it stays as it is. */
   supportId?: string | null;
   project?: string | null;
@@ -374,10 +379,9 @@ export interface PersonSuggestions {
 }
 
 export interface SuggestionsPage {
-  standupChannelId: string | null;
   lastSyncedAt: string | null;
   /** Why the standup posts could not be shown (the suggestions still are); null when they were read. */
-  standupProblem: 'not_configured' | 'unreadable' | 'channel_empty' | null;
+  standupProblem: 'not_configured' | 'unreadable' | 'no_posts' | null;
   people: PersonSuggestions[];
 }
 
@@ -432,13 +436,14 @@ export interface ChannelMembers {
   notInDirectory: number;
 }
 
-export type TeamRole = 'member' | 'manager';
+export type TeamRole = 'none' | 'member' | 'manager' | 'next_level' | 'admin';
 
 /** A person as the identity endpoints send them: team role and the separate admin flag included. */
 export interface PersonRecord extends Person {
   teamName: string | null;
   role: TeamRole;
   isAdmin: boolean;
+  leadTeamIds?: string[];
   /** Tasks they hold that are not Done; only known for people read from a team's member list. */
   openTaskCount?: number | null;
 }

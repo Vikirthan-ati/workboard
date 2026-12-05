@@ -42,7 +42,11 @@ export const mapAllTeamsReport = (r: WireAllTeamsReport): AllTeamsReport => ({ a
 export const mapPerson = (p: WireIdentity): PersonRecord => ({
   id: p.id, displayName: p.name, email: p.email, slackUserId: p.slack_user_id,
   teamId: p.team_id, teamName: p.team_name, active: p.active,
-  role: p.role === 'manager' ? 'manager' : 'member', isAdmin: p.is_admin, openTaskCount: p.open_task_count ?? null,
+  role: p.is_admin && p.role === 'member' && p.team_id === null ? 'admin'
+    : p.role === 'next_level' ? 'next_level'
+    : p.role === 'manager' ? 'manager'
+    : p.team_id === null ? 'none' : 'member',
+  isAdmin: p.is_admin, leadTeamIds: p.lead_team_ids ?? [], openTaskCount: p.open_task_count ?? null,
 });
 
 export const mapTeam = (t: WireTeam): TeamRecord => ({
@@ -74,9 +78,8 @@ const mapStandupPost = (p: WireStandupPost): StandupPost => ({
 });
 
 export const mapSuggestionsPage = (p: WireSuggestionsPage): SuggestionsPage => ({
-  standupChannelId: p.standup_channel_id,
   lastSyncedAt: p.last_synced_at,
-  standupProblem: ['not_configured', 'unreadable', 'channel_empty'].includes(p.standup_problem ?? '') ? (p.standup_problem as SuggestionsPage['standupProblem']) : null,
+  standupProblem: ['not_configured', 'unreadable', 'no_posts'].includes(p.standup_problem ?? '') ? (p.standup_problem as SuggestionsPage['standupProblem']) : null,
   people: p.people.map((e) => ({
     person: { id: e.person.id, displayName: e.person.name, email: e.person.email, role: e.person.role === 'manager' ? 'manager' : 'member' },
     standup: e.standup ? mapStandupPost(e.standup) : null,
@@ -149,6 +152,8 @@ export function mapRealMe(self: WireIdentity, members: WireIdentity[], board: Pi
   return {
     user: { id: self.id, email: self.email, displayName: self.name, isAdmin: self.is_admin, active: self.active },
     isAdmin: self.is_admin,
+    isNextLevel: self.role === 'next_level',
+    leadTeamIds: self.lead_team_ids ?? [],
     isManager: mine,
     team: mine
       ? { id: self.team_id!, name: self.team_name ?? '', memberCount: others.length, activeMemberCount: others.filter((m) => m.active).length }

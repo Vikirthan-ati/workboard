@@ -9,7 +9,7 @@ const suggestion = (state: Suggestion['state']): Suggestion => ({
 const person = (...states: Suggestion['state'][]): PersonSuggestions => ({
   person: { id: 'p', displayName: 'P', email: 'p@example.test', role: 'member' }, standup: null, suggestions: states.map(suggestion),
 });
-const page = (...people: PersonSuggestions[]): SuggestionsPage => ({ standupChannelId: 'C0TEST', lastSyncedAt: null, standupProblem: null, people });
+const page = (...people: PersonSuggestions[]): SuggestionsPage => ({ lastSyncedAt: null, standupProblem: null, people });
 
 describe('pendingCount', () => {
   it('counts only the pending ones, across everyone', () => {

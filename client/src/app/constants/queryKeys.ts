@@ -17,6 +17,7 @@ export const SUGGESTIONS_KEY = ['suggestions'] as const;
 export const getSuggestionsKey = (teamId: string) => [...SUGGESTIONS_KEY, teamId] as const;
 /** Every cached list of people from the directory (the "Add person" picker, the Support picker): one key to refresh them all. */
 export const PEOPLE_KEY = ['people'] as const;
+export const DIRECTORY_KEY = [...PEOPLE_KEY, 'directory'] as const;
 export const UNASSIGNED_KEY = [...PEOPLE_KEY, 'unassigned'] as const;
 export const getUnassignedKey = (q: string) => [...UNASSIGNED_KEY, q] as const;
 export const getPeopleSearchKey = (q: string) => [...PEOPLE_KEY, 'search', q] as const;

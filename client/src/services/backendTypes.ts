@@ -22,8 +22,18 @@ export interface WireIdentity {
   active: boolean;
   team_id: string | null;
   team_name: string | null;
+  lead_team_ids?: string[];
   /** Their tasks that are not Done. Only `GET /teams/{id}/members` fills it in. */
   open_task_count?: number | null;
+}
+
+export interface WireTeamSuggestionsPage extends WireSuggestionsPage {
+  team_id: string;
+  team_name: string;
+}
+
+export interface WireMultiTeamSuggestions {
+  teams: WireTeamSuggestionsPage[];
 }
 
 /** One line of the dev sign-in list (GET /dev/accounts, served only while the server runs with DEV_AUTH). */
@@ -71,7 +81,6 @@ export interface WireStandupPost {
 }
 
 export interface WireSuggestionsPage {
-  standup_channel_id: string | null;
   last_synced_at: string | null;
   standup_problem: string | null;
   people: {

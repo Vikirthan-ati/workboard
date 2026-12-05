@@ -1,8 +1,8 @@
 # admin
 
-The admin's Teams portal at `/admin`. Every team is a collapsible group with its people; above them a search box and a role filter. On each person: an Admin tick, a Manager / Member dropdown and a dustbin. An "Admins" tab lists everyone with admin access, on a team or not, with "Add admin" (anyone in the directory, reason required) and a dustbin to remove admin access; with one admin left the dustbin is locked. A third tab, "Audit log", lists every change, newest first, fifty at a time (including task deletions and reassignments, and each sign-in, shown as the person's name and "Signed in"). Every change asks for a reason and is audited. Admins can also read every team's board, read-only, from "Team boards" in the avatar menu (`/boards`, in `features/board`).
+The Manage portal at `/admin` is available to admins and next-level managers. It keeps the existing team list and adds a Users tab with shared search and role filters, collapsible Admins / Next-level managers / Managers / Members groups, one-step role changes and lead-team selection. Admins also have an Audit log tab. User rows include a trash action: it revokes admin access, clears a next-level manager's leads, or removes a team member; a manager must be replaced before removal. Role and lead changes are audited. Admins and next-level managers can open the shared team-board picker from the avatar menu (`/boards`).
 
-One team has one manager and a manager runs one team. A manager is replaced, never demoted on their own: the manager's row is fixed, and picking Manager on a member's row makes them the manager (the old one stays on the team as a member). The last active admin cannot be revoked (the server refuses and its message shows in the dialog).
+One team has one manager and a manager runs one team. A manager is replaced, never demoted on their own: the manager's row is fixed, and picking Manager on a member's row makes them the manager (the old one stays on the team as a member). The role ladder moves one step at a time. The last active admin cannot be revoked (the server refuses and its message shows in the dialog).
 
 ## Endpoints used (all real, see `server/identity/README.md`)
 
@@ -11,9 +11,12 @@ One team has one manager and a manager runs one team. A manager is replaced, nev
 | `GET /api/teams` | `services/teams.ts` `getTeams`, `hooks/useAdmin.ts` `useTeams` (also feeds the board's team dropdown) | Every team, with manager and member count |
 | `GET /api/teams/{id}/members` | `getTeamMembers`, `useAllTeamMembers` | The people of each team, for the grouped list |
 | `POST /api/teams` | `createTeam`, `CreateTeamDialog.tsx` | Create a team with a first person (becomes manager) and a reason |
-| `DELETE /api/teams/{id}` | `deleteTeam`, `DeleteTeamDialog.tsx` | Delete for good: type the name, give a reason |
+| `DELETE /api/teams/{id}` | `deleteTeam`, `DeleteTeamDialog.tsx` | Soft-delete the team after name confirmation and reason |
 | `PATCH /api/teams/{id}/manager` | `changeManager`, `ManagerChangeDialog` in `PersonDialogs.tsx` | Make a member the manager |
 | `PATCH /api/people/{id}/admin` | `setAdmin`, `AdminToggleDialog` in `PersonDialogs.tsx`, `AddAdminDialog.tsx` | Make or revoke admin |
+| `PATCH /api/people/{id}/role` | `changePersonRole`, `ManageUsersPanel.tsx` | Move one rung in the role ladder; can require a team or manager replacement |
+| `PUT /api/people/{id}/leads` | `setPersonLeads`, `ManageUsersPanel.tsx` | Set the next-level manager's led teams |
+| `GET /api/people?limit=&offset=` | `getPeopleDirectory`, `ManageUsersPanel.tsx` | Read the full active directory for the Users tab |
 | `GET /api/people?admins=true` | `getAdmins`, `AdminsPanel.tsx` | Everyone with admin access |
 | `GET /api/people?q=` | `searchPeople`, `AddAdminDialog.tsx` | The "Add admin" picker |
 | `GET /api/audit-log?limit=&offset=` | `getAudit` in `services/admin.ts`, `AuditLog.tsx` | One page of the audit log, with names |
@@ -25,6 +28,7 @@ Add person and the dustbin are the shared ones in `features/team` (`POST` and `D
 ```
 admin/
 ├── TeamsView.tsx          The page: header, filters, grouped teams, audit tab, and which dialog is open
+├── ManageUsersPanel.tsx   Searchable Users tab, role groups, role and lead changes, removal actions
 ├── AdminsPanel.tsx        The Admins tab
 ├── AddAdminDialog.tsx     Pick anyone in the directory and make them admin
 ├── AuditLog.tsx           Audit table with Newer / Older paging

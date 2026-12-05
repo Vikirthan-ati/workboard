@@ -1,22 +1,26 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BOARD_KEY, getSuggestionsKey, ME_KEY, REPORT_KEY, STANDUP_CHANNELS_KEY, SUGGESTIONS_KEY, TASK_KEY } from '../../../app/constants/queryKeys';
 import type { SuggestionPatch, SuggestionsPage } from '../../../app/types/types';
 import { addSuggestions, editSuggestion, getSuggestions, rejectSuggestion, restoreSuggestion, suggestTasks, syncSuggestions } from '../../../services/api';
 import { pendingCount } from '../pendingCount';
 
 /**
- * The page for a team: each person with their latest standup and suggestions. It reads the standup database on the server,
- * so it is read once and kept for the whole session (until sign-out or a reload); only a Sync, or a change the manager makes
- * to a suggestion, replaces it. A scheduled sync on the server therefore shows after a reload or the next Sync.
+ * The page for a team: each person with their latest standup and suggestions. Keep the response while switching teams,
+ * refresh periodically while the page is open, and refresh on focus so a scheduled server sync clears old cards promptly.
  */
+const PAGE_REFRESH_MS = 60_000;
+
 export function useSuggestions(teamId: string | undefined, enabled = true) {
   return useQuery({
     queryKey: getSuggestionsKey(teamId ?? ''),
     queryFn: () => getSuggestions(teamId!),
     enabled: enabled && !!teamId,
-    staleTime: Infinity,
+    staleTime: PAGE_REFRESH_MS,
+    placeholderData: keepPreviousData,
     gcTime: Infinity, // kept even while the page is closed
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: PAGE_REFRESH_MS,
+    refetchIntervalInBackground: false,
   });
 }
 

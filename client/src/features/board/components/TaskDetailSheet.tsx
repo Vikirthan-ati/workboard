@@ -52,7 +52,19 @@ function CommentBox({ taskId }: { taskId: string }) {
       }}
     >
       <Label htmlFor="task-comment">Add a comment</Label>
-      <Textarea id="task-comment" value={text} onChange={(e) => setText(e.target.value)} maxLength={1000} />
+      <Textarea
+        id="task-comment"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }
+        }}
+        maxLength={1000}
+      />
+      <p className="text-xs text-ink-subtle">Press Enter to comment; Shift+Enter for a new line.</p>
       <Button type="submit" variant="outline" size="sm" className="self-end" disabled={!text.trim() || add.isPending}>Comment</Button>
     </form>
   );

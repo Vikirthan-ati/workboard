@@ -1,8 +1,8 @@
 import { keepPreviousData, useMutation, useQueries, useQuery } from '@tanstack/react-query';
-import { ADMINS_KEY, getAdminCandidatesKey, getAuditKey, getChannelNameKey, getTeamMembersKey, STANDUP_CHANNELS_KEY, TEAMS_KEY } from '../../../app/constants/queryKeys';
+import { ADMINS_KEY, DIRECTORY_KEY, getAdminCandidatesKey, getAuditKey, getChannelNameKey, getTeamMembersKey, STANDUP_CHANNELS_KEY, TEAMS_KEY } from '../../../app/constants/queryKeys';
 import type { TeamRecord } from '../../../app/types/types';
 import {
-  changeManager, createTeam, deleteTeam, getAdmins, getAudit, getChannelName, getStandupChannels, getTeamMembers, getTeams, renameTeam, searchPeople, setAdmin,
+  changeManager, changePersonRole, createTeam, deleteTeam, getAdmins, getAudit, getChannelName, getPeople, getStandupChannels, getTeamMembers, getTeams, renameTeam, searchPeople, setAdmin, setPersonLeads,
   setStandupChannel, syncPeople,
 } from '../../../services/api';
 import { useRefreshTeams } from '../../team/hooks';
@@ -11,6 +11,18 @@ export const AUDIT_PAGE_SIZE = 50;
 
 export function useTeams(enabled = true) {
   return useQuery({ queryKey: TEAMS_KEY, queryFn: getTeams, enabled });
+}
+
+export function usePeopleDirectory(enabled = true) {
+  return useQuery({ queryKey: DIRECTORY_KEY, queryFn: getPeople, enabled });
+}
+
+export function useChangePersonRole() {
+  return useMutation({ mutationFn: changePersonRole, onSuccess: useRefreshTeams() });
+}
+
+export function useSetPersonLeads() {
+  return useMutation({ mutationFn: setPersonLeads, onSuccess: useRefreshTeams() });
 }
 
 /** The people of every team at once (a handful of teams, tens of people each), for the admin's grouped list. */

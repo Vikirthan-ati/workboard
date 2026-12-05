@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   auditThrows: false,
   channels: [] as { id: string; name: string }[],
   syncPeople: { mutate: vi.fn(), isPending: false },
+  renameTeam: { mutate: vi.fn(), isPending: false },
   toast: vi.fn(),
 }));
 vi.mock('../../hooks', () => ({ useCurrentUser: () => ({ data: h.me }) }));
@@ -26,12 +27,14 @@ vi.mock('./hooks', () => ({
   useAdmins: () => h.admins,
   useStandupChannels: () => ({ data: h.channels }),
   useSyncPeople: () => h.syncPeople,
+  useRenameTeam: () => h.renameTeam,
   useAudit: (page: number) => { if (h.auditThrows) throw new Error('boom'); h.auditPages.push(page); return h.audit; },
 }));
 // The dialogs have their own tests; here they only need to show that they opened.
 vi.mock('./CreateTeamDialog', () => ({ CreateTeamDialog: ({ open }: { open: boolean }) => open && <div>create-team-open</div> }));
 vi.mock('./DeleteTeamDialog', () => ({ DeleteTeamDialog: ({ team }: { team: { name: string } | null }) => team && <div>delete-open {team.name}</div> }));
 vi.mock('./EditStandupChannelDialog', () => ({ EditStandupChannelDialog: ({ team }: { team: { name: string } | null }) => team && <div>channel-open {team.name}</div> }));
+vi.mock('./RenameTeamDialog', () => ({ RenameTeamDialog: ({ team }: { team: { name: string } | null }) => team && <div>rename-open {team.name}</div> }));
 vi.mock('./AddAdminDialog', () => ({ AddAdminDialog: ({ open }: { open: boolean }) => open && <div>add-admin-open</div> }));
 vi.mock('./PersonDialogs', () => ({
   ManagerChangeDialog: () => null,
@@ -61,10 +64,10 @@ beforeEach(() => {
 });
 
 describe('TeamsView', () => {
-  it('shows "Admins only" to a non-admin', () => {
+  it('shows "Managers only" to a non-manager or next-level manager', () => {
     h.me = { user: { id: 'u2' }, isAdmin: false };
     render(<TeamsView />);
-    expect(screen.getByText('Admins only')).toBeInTheDocument();
+    expect(screen.getByText('Managers only')).toBeInTheDocument();
     expect(screen.queryByText('Create team')).not.toBeInTheDocument();
   });
 
@@ -142,9 +145,7 @@ describe('TeamsView', () => {
     render(<TeamsView />);
     await userEvent.click(screen.getByRole('tab', { name: 'Audit log' }));
     expect(screen.getByText('The audit log could not be shown. Reloading usually fixes it.')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Teams' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Admins' }));
-    expect(screen.getByText('Only Admin (You)')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Manage' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Teams' }));
     expect(screen.getByRole('region', { name: 'Alpha' })).toBeInTheDocument();
     vi.restoreAllMocks();

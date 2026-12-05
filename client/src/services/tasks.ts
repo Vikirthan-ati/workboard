@@ -44,7 +44,7 @@ const toWireInput = (i: Partial<TaskInput>) => ({
 });
 
 export async function createTask(input: TaskInput): Promise<Task> {
-  const { data } = await apiClient.post<WireTask>('/tasks', toWireInput(input));
+  const { data } = await apiClient.post<WireTask>('/tasks', { ...toWireInput(input), team_id: input.teamId });
   return mapTask(data);
 }
 

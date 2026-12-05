@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { CaretDown, Hash, PencilSimple, Plus, SlackLogo, Trash } from '@phosphor-icons/react';
 import { Avatar } from '../../app/components/ui/avatar';
 import { Button } from '../../app/components/ui/button';
+import { Badge } from '../../app/components/ui/badge';
 import { Checkbox } from '../../app/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../app/components/ui/select';
 import type { PersonRecord, TeamRecord } from '../../app/types/types';
@@ -121,7 +122,7 @@ function MemberRow({ person, onRemove, onMakeManager, onToggleAdmin }: { person:
     <li className="flex items-center gap-4 border-t border-line px-5 py-3 first:border-t-0">
       <Avatar size="md" name={person.displayName} />
       <div className="min-w-0 flex-1">
-        <span className="block truncate font-medium text-ink">{person.displayName}</span>
+        <span className="block truncate font-medium text-ink">{person.displayName} {!person.active && <Badge tone="neutral" className="ml-1">Inactive</Badge>}</span>
         <span className="block truncate text-sm text-ink-subtle">{person.email} · {person.slackUserId}</span>
       </div>
 
