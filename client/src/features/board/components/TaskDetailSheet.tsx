@@ -71,7 +71,7 @@ function AttachmentMessage({ file, canOpenSlack }: { file: ActivityAttachment; c
           onClick={() => setImageOpen(true)}
           className="flex w-full cursor-zoom-in justify-center p-2 focus-ring"
         >
-          <img src={src} alt={file.name} className="max-h-80 max-w-full object-contain" />
+          <img src={src} alt={file.name} onError={() => setFailed(true)} className="max-h-80 max-w-full object-contain" />
         </button>
       )}
       <Dialog open={imageOpen} onOpenChange={setImageOpen}>
@@ -81,12 +81,12 @@ function AttachmentMessage({ file, canOpenSlack }: { file: ActivityAttachment; c
             <DialogCloseButton />
           </DialogHeader>
           <DialogBody className="flex items-center justify-center p-3">
-            {src && <img src={src} alt={file.name} className="max-h-[calc(96vh-6rem)] max-w-full object-contain" />}
+            {src && <img src={src} alt={file.name} onError={() => setFailed(true)} className="max-h-[calc(96vh-6rem)] max-w-full object-contain" />}
           </DialogBody>
         </DialogContent>
       </Dialog>
-      {src && !failed && file.mimetype.startsWith('video/') && <div className="flex justify-center"><video src={src} controls preload="metadata" className="max-h-80 max-w-full" aria-label={file.name} /></div>}
-      {src && !failed && file.mimetype.startsWith('audio/') && <audio src={src} controls preload="metadata" className="w-full p-3" aria-label={file.name} />}
+      {src && !failed && file.mimetype.startsWith('video/') && <div className="flex justify-center"><video src={src} controls preload="metadata" onError={() => setFailed(true)} className="max-h-80 max-w-full" aria-label={file.name} /></div>}
+      {src && !failed && file.mimetype.startsWith('audio/') && <audio src={src} controls preload="metadata" onError={() => setFailed(true)} className="w-full p-3" aria-label={file.name} />}
       {isMedia && !src && !failed && <p className="p-4 text-center text-sm text-ink-subtle">Loading preview…</p>}
       {(!isMedia || failed) && (
         <div className="flex min-w-0 flex-wrap items-center justify-center gap-3 p-3 text-center">

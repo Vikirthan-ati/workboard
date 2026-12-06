@@ -39,6 +39,9 @@ for _name in (
 ):
     os.environ.pop(_name, None)
 
+# Slack task links require an explicit base URL; use a non-local test URL so tests cannot mask a missing production setting.
+os.environ["WORKBOARD_URL"] = "https://workboard.test"
+
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

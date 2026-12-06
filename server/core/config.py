@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     dev_auth: bool = False
     allowed_email_domain: str = "atimotors.com"
     bootstrap_admin_emails: str = ""
-    workboard_url: str = "http://localhost:5173"
+    workboard_url: str
 
     # Google sign-in. The client id and secret come from the Google Cloud OAuth client; the redirect address is
     # where Google sends the browser back (it must be one of the client's authorised redirect URIs). SECRET_KEY
@@ -68,6 +68,14 @@ class Settings(BaseSettings):
         for bare in ("postgresql://", "postgres://"):
             if url.startswith(bare):
                 return "postgresql+psycopg://" + url[len(bare):]
+        return url
+
+    @field_validator("workboard_url")
+    @classmethod
+    def _require_workboard_url(cls, url: str) -> str:
+        url = url.strip().rstrip("/")
+        if not url.startswith(("https://", "http://")) or len(url.split("//", 1)[-1]) == 0:
+            raise ValueError("WORKBOARD_URL must be set to the absolute public Work Board URL")
         return url
 
     @property
