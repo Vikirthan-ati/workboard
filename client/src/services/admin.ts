@@ -33,10 +33,21 @@ export async function searchPeople(q: string): Promise<PersonRecord[]> {
   return mapPage(data, mapPerson).items;
 }
 
-/** The full role directory for the Manage → Users tab. The workspace is intentionally unpaged in this client view. */
+/** The full role directory for the Manage → Users tab, fetched a page at a time. */
 export async function getPeople(): Promise<PersonRecord[]> {
-  const { data } = await apiClient.get<WirePage<WireIdentity>>('/people', { params: { limit: 200 } });
-  return mapPage(data, mapPerson).items;
+  const limit = 200;
+  const people: PersonRecord[] = [];
+  let offset = 0;
+  let total = Infinity;
+  while (offset < total) {
+    const { data } = await apiClient.get<WirePage<WireIdentity>>('/people', { params: { limit, offset } });
+    const page = mapPage(data, mapPerson);
+    people.push(...page.items);
+    total = page.total;
+    offset += page.items.length;
+    if (page.items.length === 0) break;
+  }
+  return people;
 }
 
 /** Move a person one step through the role ladder. The server validates the ladder and any required team/replacement. */
