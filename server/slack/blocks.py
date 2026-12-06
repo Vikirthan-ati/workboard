@@ -26,6 +26,10 @@ REPLY_ACTION = "wb_reply"
 COMMENT_ACTION = "wb_comment"  # Home-tab modal and old task cards still use this action id.
 # The card's bar by priority, the board's own tokens (client/src/styles/globals.css): danger, warning and brand.
 PRIORITY_COLOR = {"high": "#cf3f3f", "medium": "#a75c09", "low": "#3cbfad"}
+
+
+def _status_note_label(to: str | None) -> str:
+    return "Remarks" if to == "done" else "Reason"
 HOME_STAGE_ACTION = "wb_home_stage"  # the Home tab's Stage dropdown; its value is the stage, or HOME_ALL
 HOME_ALL = "__all__"
 HOME_ORDER = ("blocked", "in_progress", "review", "todo")  # open statuses, what needs the person most first
@@ -153,7 +157,8 @@ def status_notification(task: Task, team_name: str, actor: Person, old: str | No
     body = f"*{task_code(task)}* · {escape(task.title)}\n{who} changed status: *{escape(transition)}*"
     if note and note.strip():
         note_text = note.strip()
-        body += f"\n> {escape(note_text[:199].rstrip() + ('…' if len(note_text) > 200 else ''))}"
+        note_text = note_text[:199].rstrip() + ("…" if len(note_text) > 200 else "")
+        body += f"\n{_status_note_label(new)}: {escape(note_text)}"
     content = [
         {"type": "section", "text": {"type": "mrkdwn", "text": body}},
         {"type": "context", "elements": [{"type": "mrkdwn", "text": f"Team: {escape(team_name)}"}]},
@@ -236,16 +241,31 @@ def _note(text: str) -> dict:
 
 def comment_line(author: str, role: str, text: str) -> tuple[str, list[dict]]:
     """A comment as it appears in the card's thread: who said it and in what role, then what they said."""
-    body = f"*{escape(author)}* · {escape(role)}\n{escape(text)}"
-    return f"{author}: {text}", [{"type": "section", "text": {"type": "mrkdwn", "text": body}}]
+    return f"{author}: {text}", [{
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [
+            {"type": "text", "text": f"{author} · {role}", "style": {"underline": True}},
+            {"type": "text", "text": f"\n{text}"},
+        ]}],
+    }]
 
 def move_line(author: str, role: str, to: str, note: str) -> tuple[str, list[dict]]:
-    """A status move with its reason as it appears in the card's thread: who moved it and where, then the reason as a quote
-    (the remarks, for Done), so the assignee can see why."""
+    """A status move in the card's thread, with a plain Reason or Remarks line when it has a note."""
     label = STATUS_LABEL.get(to, to)
-    quoted = "\n".join(f"> {line}" for line in escape(note.strip()).splitlines() if line.strip())
-    body = f"*{escape(author)}* · {escape(role)}\nMoved it to *{label}*" + (f"\n{quoted}" if quoted else "")
-    return f"{author} moved it to {label}" + (f": {note.strip()}" if quoted else ""), [{"type": "section", "text": {"type": "mrkdwn", "text": body}}]
+    note_text = note.strip()
+    note_label = _status_note_label(to)
+    elements = [
+        {"type": "text", "text": f"{author} · {role}", "style": {"underline": True}},
+        {"type": "text", "text": "\nMoved it to "},
+        {"type": "text", "text": label, "style": {"bold": True}},
+    ]
+    if note_text:
+        elements.extend([
+            {"type": "text", "text": "\n"},
+            {"type": "text", "text": f"{note_label}: {note_text}", "style": {"bold": True}},
+        ])
+    fallback = f"{author} moved it to {label}" + (f": {note_label}: {note_text}" if note_text else "")
+    return fallback, [{"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": elements}]}]
 
 
 def reason_modal(task: Task, to: str) -> dict:
@@ -449,15 +469,16 @@ def home_view(
 def _thread_entry(
     who: str, role: str, kind: str, field: str | None, old: str | None, new: str | None, note: str | None, source: str, when: datetime
 ) -> str:
-    """One timeline entry as a few lines of Slack text: who (and their role), what they did, then the reason or comment. A
-    popup cannot draw the coloured bar the DM thread has, so the whole entry is a quote, which Slack draws with a line down
-    its side."""
+    """One timeline entry as a few lines of Slack text: who (and their role), what they did, then the reason or comment."""
     stamp = when.astimezone(SITE_TZ).strftime("%a %-d %b, %-I:%M %p") + (" · from Slack" if source == "slack" else "")
     head = f"*{escape(who)}*{f' · {role}' if role else ''}  {stamp}"
     if kind == "comment":
         what = ""
     elif kind == "status":
         what = f"Moved it to *{STATUS_LABEL.get(new or '', escape(new or ''))}*"
+        reason = (note or "").strip()
+        note_line = f"{_status_note_label(new)}: {escape(reason)}" if reason else ""
+        return "\n".join(line for line in (head, what, note_line) if line)
     elif kind == "created":
         what = "Created the task"
     elif kind == "reassign":

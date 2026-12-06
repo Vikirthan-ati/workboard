@@ -69,6 +69,16 @@ def control_ids(card_blocks):
     return [e["action_id"] for b in card_blocks if b["type"] == "actions" for e in b["elements"]]
 
 
+def text_content(value):
+    if isinstance(value, list):
+        return "".join(text_content(item) for item in value)
+    if not isinstance(value, dict):
+        return ""
+    if value.get("type") in {"text", "mrkdwn", "plain_text"} and isinstance(value.get("text"), str):
+        return value["text"]
+    return "".join(text_content(item) for key, item in value.items() if key != "type")
+
+
 def dropdown(card_blocks):
     return next((e for b in card_blocks if b["type"] == "actions" for e in b["elements"] if e["type"] == "static_select"), None)
 
@@ -357,9 +367,12 @@ def test_a_move_with_a_reason_is_posted_in_the_thread_so_the_assignee_can_see_wh
 
     post = next(post for post in slack["posted"] if post["thread_ts"] and "Moved it to" in str(post["blocks"]))
     assert post["color"] is None
-    body = post["blocks"][0]["text"]["text"]
-    assert body.startswith("*Asha* · manager\nMoved it to *Done*\n> Verified on the rig.\n> Ship it &amp; celebrate")
-    assert post["text"] == "Asha moved it to Done: Verified on the rig.\nShip it & celebrate"
+    body = text_content(post["blocks"])
+    assert body.startswith("Asha · manager\nMoved it to Done\nRemarks: Verified on the rig.\nShip it & celebrate")
+    assert post["text"] == "Asha moved it to Done: Remarks: Verified on the rig.\nShip it & celebrate"
+    rich_text = post["blocks"][0]["elements"][0]["elements"]
+    assert rich_text[0]["style"]["underline"] is True
+    assert rich_text[-1]["style"]["bold"] is True
 
 
 def test_a_move_without_a_reason_is_still_posted_in_the_thread(db, world, slack):
@@ -370,7 +383,7 @@ def test_a_move_without_a_reason_is_still_posted_in_the_thread(db, world, slack)
 
     post = next(post for post in slack["posted"] if post["thread_ts"] and "Moved it to" in str(post["blocks"]))
     assert post["color"] is None
-    assert "Moved it to *In Progress*" in post["blocks"][0]["text"]["text"] and ">" not in post["blocks"][0]["text"]["text"]
+    assert "Moved it to In Progress" in text_content(post["blocks"]) and ">" not in text_content(post["blocks"])
 
 
 def test_send_back_and_reopen_reasons_are_posted_too(db, world, slack):
@@ -381,7 +394,7 @@ def test_send_back_and_reopen_reasons_are_posted_too(db, world, slack):
 
     move_on_board(world, task_id, "in_progress", "Drawing is missing the tolerance.")  # send back
 
-    assert "Moved it to *In Progress*\n> Drawing is missing the tolerance." in slack["posted"][0]["blocks"][0]["text"]["text"]
+    assert "Moved it to In Progress\nReason: Drawing is missing the tolerance." in text_content(slack["posted"][0]["blocks"])
 
 
 def test_an_assignees_own_reason_is_kept_in_the_thread_without_a_color_bar(db, world, slack):
@@ -391,7 +404,7 @@ def test_an_assignees_own_reason_is_kept_in_the_thread_without_a_color_bar(db, w
 
     post = next(post for post in slack["posted"] if post["thread_ts"] and "Moved it to" in str(post["blocks"]))
     assert post["color"] is None
-    assert "*Ravi* · you\nMoved it to *Blocked*\n> Waiting on the supplier" in post["blocks"][0]["text"]["text"]
+    assert "Ravi · you\nMoved it to Blocked\nReason: Waiting on the supplier" in text_content(post["blocks"])
 
 
 # ---- the button handlers ----
@@ -407,7 +420,7 @@ def test_choosing_a_status_moves_the_task_and_redraws_the_card(db, world, slack)
     action_block = next(b for b in controls_for(db, slack, task.id)["blocks"] if b["type"] == "actions")
     assert action_block["block_id"].endswith("_in_progress")
     post = next(post for post in slack["posted"] if post["thread_ts"] == "5.5" and "Moved it to" in str(post["blocks"]))
-    assert "Moved it to *In Progress*" in post["blocks"][0]["text"]["text"]
+    assert "Moved it to In Progress" in text_content(post["blocks"])
 
 
 def test_a_stale_same_status_selection_refreshes_the_card_and_explains_the_current_status(db, world, slack):
@@ -520,7 +533,7 @@ def test_pressing_comment_saves_it_and_posts_it_in_the_cards_thread_without_a_co
 
     post = next(post for post in slack["posted"] if post["text"] == "Ravi: Parts arrived.")
     assert post["thread_ts"] == "5.5" and post["channel"] == "D1" and post["color"] is None
-    assert post["blocks"][0]["text"]["text"] == "*Ravi* · you\nParts arrived."
+    assert text_content(post["blocks"]) == "Ravi · you\nParts arrived."
     db.expire_all()
     assert db.scalar(select(TaskActivity.note).where(TaskActivity.task_id == task.id, TaskActivity.kind == "comment")) == "Parts arrived."
     assert post["ts"] in [m.ts for m in db.scalars(select(SlackDmMessage))]  # remembered, so the thread can be removed later
@@ -564,7 +577,8 @@ def test_a_comment_on_the_board_appears_in_the_assignees_thread_without_a_color_
     assert res.status_code == 201
     [post] = slack["posted"]
     assert post["thread_ts"] == "1700000000.000001" and post["color"] is None  # under the card
-    assert post["blocks"][0]["text"]["text"] == "*Asha* · manager\nPlease share the drawing."
+    assert text_content(post["blocks"]) == "Asha · manager\nPlease share the drawing."
+    assert post["blocks"][0]["elements"][0]["elements"][0]["style"]["underline"] is True
 
 
 def test_an_admins_comment_is_labelled_admin(db, world, slack, admin):
@@ -573,7 +587,7 @@ def test_an_admins_comment_is_labelled_admin(db, world, slack, admin):
 
     assert board_comment(world, task_id, admin, "Looks fine to me.").status_code == 201
 
-    assert slack["posted"][0]["blocks"][0]["text"]["text"].startswith("*Admin* · admin")
+    assert text_content(slack["posted"][0]["blocks"]).startswith("Admin · admin")
 
 
 def test_a_slack_comment_is_not_echoed_back_and_a_slack_failure_never_breaks_the_board(db, world, slack, monkeypatch):
@@ -664,12 +678,7 @@ def comment_on_board(world, task, text):
 
 def message_text(post):
     """Every piece of text in a posted message's blocks."""
-    out = []
-    for block in post["blocks"]:
-        if block.get("text"):
-            out.append(block["text"]["text"])
-        out += [e["text"] for e in block.get("elements", []) if e.get("type") == "mrkdwn"]
-    return "\n".join(out)
+    return text_content(post["blocks"])
 
 
 def test_a_reassigned_task_gives_the_new_assignee_a_card_and_closes_the_old_one(db, world, slack, omar):
@@ -706,7 +715,7 @@ def test_the_new_assignee_gets_what_was_already_said_and_done_under_their_card(d
     assert (handover["channel"], handover["thread_ts"]) == ("D-U0OMAR5678", new.message_ts)  # in the new thread, under the new card
     text = message_text(handover)
     assert "*Asha* reassigned this task to you." in text and "Earlier on this task" in text  # the name in bold, as Slack shows it
-    assert "Please use the new drawing." in text and "Moved it to *In Progress*" in text and "> Waiting on parts" in text
+    assert "Please use the new drawing." in text and "Moved it to *In Progress*" in text and "Reason: Waiting on parts" in text
     assert "*Asha* · manager" in text and "*Ravi* · previous assignee" in text  # who said it, never "you" for the earlier assignee
     assert "· you" not in text
     assert {m.ts for m in db.scalars(select(SlackDmMessage).where(SlackDmMessage.dm_id == new.id))} == {

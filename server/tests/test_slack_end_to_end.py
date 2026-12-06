@@ -66,6 +66,16 @@ def thread(slack):
     return [p for p in slack["posted"] if p["thread_ts"] is not None]
 
 
+def text_content(value):
+    if isinstance(value, list):
+        return "".join(text_content(item) for item in value)
+    if not isinstance(value, dict):
+        return ""
+    if value.get("type") in {"text", "mrkdwn", "plain_text"} and isinstance(value.get("text"), str):
+        return value["text"]
+    return "".join(text_content(item) for key, item in value.items() if key != "type")
+
+
 def upload(world, *rows):
     return world["directory"].call(
         world["asha"], "POST", "/tasks/import", files={"file": ("tasks.xlsx", sheet(*rows), "application/octet-stream")}
@@ -168,10 +178,10 @@ def test_every_move_on_the_board_is_posted_in_the_dm_thread_with_its_reason(worl
         res = world["directory"].call(world["asha"], "POST", f"/tasks/{task_id}/status", json={"to": to, "note": note})
         assert res.status_code == 200, (to, res.text)
 
-    bodies = [p["blocks"][0]["text"]["text"] for p in thread(slack)]
+    bodies = [text_content(p["blocks"]) for p in thread(slack)]
     assert len(bodies) == 5
     for body, label in zip(bodies, ("In Progress", "Blocked", "In Progress", "Review", "Done")):
-        assert f"Moved it to *{label}*" in body
-    assert "> Waiting for the supplier" in bodies[1] and "> Verified on the rig" in bodies[4]
-    assert ">" not in bodies[0]  # no reason, no quote
+        assert f"Moved it to {label}" in body
+    assert "Reason: Waiting for the supplier" in bodies[1] and "Remarks: Verified on the rig" in bodies[4]
+    assert ">" not in bodies[0] and ">" not in bodies[1] and ">" not in bodies[4]
     assert slack["channel"] == []  # moves never go to the channel
