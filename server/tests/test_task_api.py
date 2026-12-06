@@ -6,7 +6,7 @@ import pytest
 
 from core.exceptions import AppError
 from models import Task
-from tasks.services import queries
+from tasks.services import commands, queries
 from tests.conftest import make_team
 
 DUE = (date.today() + timedelta(days=30)).isoformat()  # a due date can never be in the past, so it moves with the clock
@@ -215,6 +215,35 @@ def test_the_cards_kept_by_a_column_limit_are_the_most_recently_changed(director
 
     assert [t["title"] for t in result["tasks"] if t["status"] == "todo"] == ["T0 touched", "T3"]  # the two newest changes, not the two oldest
     assert result["column_totals"]["todo"] == 4
+
+
+def test_unread_reply_is_promoted_before_column_limit_while_done_stays_recent(db, directory, npi):
+    todos = [create(directory, npi, title=f"Open {n}") for n in range(4)]
+    done_old = create(directory, npi, title="Done older")
+    done_new = create(directory, npi, title="Done newer")
+
+    commands.add_comment_as_assignee(
+        db, npi["ravi"], uuid.UUID(todos[0]["id"]), uuid.uuid4(), "Unseen reply", source="slack",
+    )
+    old = datetime.now(timezone.utc) - timedelta(days=1)
+    stored_unread = db.get(Task, uuid.UUID(todos[0]["id"]))
+    stored_unread.updated_at = old  # the unread marker wins even if newer ordinary tasks exist
+
+    closed_at = datetime.now(timezone.utc)
+    for task_data, updated_at in ((done_old, old), (done_new, closed_at)):
+        task = db.get(Task, uuid.UUID(task_data["id"]))
+        task.status = "done"
+        task.closed_at = updated_at
+        task.updated_at = updated_at
+    db.commit()
+
+    result = board(directory, npi["asha"], "?limit=2")
+    todo_cards = [task for task in result["tasks"] if task["status"] == "todo"]
+    done_cards = [task for task in result["tasks"] if task["status"] == "done"]
+
+    assert [task["title"] for task in todo_cards] == ["Open 0", "Open 3"]
+    assert todo_cards[0]["unread_updates"] is True
+    assert [task["title"] for task in done_cards] == ["Done newer", "Done older"]
 
 
 def test_limit_caps_each_column_and_show_loads_more_of_one(directory, npi):
