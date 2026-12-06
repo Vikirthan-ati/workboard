@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BOARD_KEY, UNREAD_NOTIFICATION_COUNT_KEY, UNREAD_NOTIFICATIONS_KEY } from '../../../app/constants/queryKeys';
 import { getUnreadNotificationCount, getUnreadNotifications, markAllNotificationsRead, markNotificationRead, markTaskCommentsSeen } from '../../../services/api';
 
-const POLL_MS = 30_000;
+const POLL_MS = 10_000;
 
 export function useUnreadNotificationCount() {
   return useQuery({
