@@ -15,7 +15,7 @@ DEV_COMPOSE = docker compose -f docker-compose.dev.yml
 
 .PHONY: help install dev web-dev db-logs dev-down build typecheck test client-test clean \
         server-install db-up db-down db-migrate db-sync-people db-demo db-demo-standup db-demo-reset db-demo-remove api-dev slack-dev scheduler-dev server-test server-cov e2e walkthrough \
-        prod-up prod-backup prod-sync-people prod-standup-snapshot prod-down prod-logs
+        prod-up prod-deploy prod-backup prod-sync-people prod-standup-snapshot prod-down prod-logs
 
 help:
 	@echo "make install    install frontend dependencies"
@@ -40,6 +40,7 @@ help:
 	@echo ""
 	@echo "Production (docker-compose.yml: database + API; no seeds, no dev sign-in):"
 	@echo "make prod-up    build and start the stack (database, API, Slack listener, standup scheduler, weekly people sync, frontend, nginx; migrations run on start), then sync the people from Slack once"
+	@echo "make prod-deploy  test, back up the remote database, ship built images, pull and start the pushed main commit over SSH"
 	@echo "make slack-dev  run the Slack listener (DM buttons) beside make api-dev; make dev starts it too"
 	@echo "make prod-sync-people  just the people sync from Slack, once, against the running prod stack"
 	@echo "make prod-standup-snapshot  copy the standup app's database to standup-snapshot/ (the API reads that copy); run once before the first prod-up, then from cron"
@@ -157,6 +158,51 @@ server-cov:
 prod-up: prod-backup
 	docker compose up -d --build --wait
 	@$(MAKE) --no-print-directory prod-sync-people || echo "NOTE: the people sync did not run (see above); the stack is up. Run make prod-sync-people once Slack is set up."
+
+# Deploy one pushed main commit. Images are built here and streamed to the server; server code is fast-forwarded,
+# migrations run in the server container's startup command, and the API healthcheck gates completion.
+# Usage: make prod-deploy DEPLOY_HOST=user@host DEPLOY_PATH=/path/to/workboard-plan [RUN_TESTS=0]
+DEPLOY_HOST ?=
+DEPLOY_PATH ?=
+RUN_TESTS ?=1
+define PROD_DEPLOY_SCRIPT
+set -euo pipefail
+host="$${DEPLOY_HOST:-}"; path="$${DEPLOY_PATH:-}"
+if [ -z "$$host" ]; then printf 'Server (ssh name or user@host): '; read -r host; fi
+if [ -z "$$path" ]; then printf 'Clone path on server: '; read -r path; fi
+[ -n "$$host" ] && [ -n "$$path" ] || { echo 'Both server and clone path are required.'; exit 1; }
+[ "$$(git branch --show-current)" = main ] || { echo 'Deploy from main only.'; exit 1; }
+[ -z "$$(git status --porcelain)" ] || { echo 'Working tree must be clean before deploy.'; exit 1; }
+git fetch origin main
+[ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ] || { echo 'Local main must match origin/main.'; exit 1; }
+[ "$(RUN_TESTS)" = 0 ] || $(MAKE) test
+docker compose config -q
+printf -v qpath '%q' "$$path"
+ssh "$$host" "cd $$qpath && test -f .env && docker compose config -q"
+ssh "$$host" bash -s -- "$$path" "$$(git rev-parse --short HEAD)" <<'REMOTE'
+set -euo pipefail
+cd "$$1"
+mkdir -p ../backups
+if [ -n "$$(docker compose ps --status running -q db)" ]; then
+  f="../backups/workboard-before-$$2-$$(date +%Y%m%d-%H%M%S).sql.gz"
+  docker compose exec -T db sh -c 'pg_dump -U "$$POSTGRES_USER" "$$POSTGRES_DB"' | gzip > "$$f.tmp"
+  mv "$$f.tmp" "$$f"
+  echo "Database backup: $$f"
+else
+  echo 'No remote database is running; skipping first-deploy backup.'
+fi
+REMOTE
+docker compose build server frontend
+docker image inspect nginx:1.27-alpine >/dev/null 2>&1 || docker pull nginx:1.27-alpine
+docker save workboard-server workboard-client nginx:1.27-alpine | gzip | ssh "$$host" 'gunzip | docker load'
+ssh -A "$$host" "cd $$qpath && git pull --ff-only && docker compose up -d --no-build --wait"
+ssh "$$host" "cd $$qpath && docker compose exec -T server python -c 'import urllib.request; print(urllib.request.urlopen(\"http://127.0.0.1:8000/api/health\").read().decode())'"
+echo "Deployed $$(git rev-parse --short HEAD) to $$host:$$path"
+endef
+export PROD_DEPLOY_SCRIPT
+
+prod-deploy:
+	@bash -c "$$PROD_DEPLOY_SCRIPT"
 
 # Dump the running database to backups/ (private, gitignored) before anything is changed; keeps the newest 14.
 # On a first deploy there is no database yet, so it says so and skips. A failed dump stops prod-up.
