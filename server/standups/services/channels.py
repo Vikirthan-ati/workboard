@@ -3,7 +3,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from core.config import get_settings
 from core.exceptions import AppError
-from models import ROLE_MANAGER, Person
+from models import ROLE_MANAGER, ROLE_NEXT_LEVEL, Person
 from security.authorization import is_admin
 from slack import client as slack
 from slack.errors import channel_error
@@ -11,8 +11,8 @@ from standups.standup_db import reader
 
 
 def _require_admin_or_manager(actor: Person) -> None:
-    if not (is_admin(actor) or actor.role == ROLE_MANAGER):
-        raise AppError("forbidden", "Only an admin or a manager can do this.", 403)
+    if not (is_admin(actor) or actor.role in (ROLE_MANAGER, ROLE_NEXT_LEVEL)):
+        raise AppError("forbidden", "Only an admin, manager or next-level manager can do this.", 403)
 
 
 def list_channels(actor: Person) -> list[reader.Channel]:

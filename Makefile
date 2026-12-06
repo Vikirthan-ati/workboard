@@ -208,6 +208,7 @@ if [ -n "$$(docker compose ps --status running -q db)" ]; then
 else
   echo 'No remote database is running; skipping first-deploy backup.'
 fi
+exit 0
 REMOTE
 docker compose build server frontend
 docker image inspect nginx:1.27-alpine >/dev/null 2>&1 || docker pull nginx:1.27-alpine

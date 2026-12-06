@@ -15,7 +15,7 @@ router = APIRouter(prefix="/standups", tags=["standups"])
 def list_channels(actor: Person = Depends(get_current_person)):
     """Every channel in the standup app's database, by name, for the "standup channel" picker.
 
-    Who: admins and managers (403 `forbidden`).
+    Who: admins, managers and next-level managers (403 `forbidden`).
     Errors: 501 `standups_not_configured` when `STANDUP_DB_URL` is not set on this server.
     """
     return channels.list_channels(actor)
@@ -28,7 +28,7 @@ def channel_name(
 ):
     """The name Slack gives a channel id (the team page shows it beside the id). A query: it asks Slack and changes nothing.
 
-    Who: admins and managers (403 `forbidden`).
+    Who: admins, managers and next-level managers (403 `forbidden`).
     Errors: 404 `channel_not_found` (Slack cannot find it, or it is private and the bot is not in it); 409 `bot_not_in_channel`;
     501 `slack_not_configured`; 502 `slack_failed`; 422 for an id that is not letters and digits.
     """
