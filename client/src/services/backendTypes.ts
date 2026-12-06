@@ -19,6 +19,7 @@ export interface WireIdentity {
   slack_user_id: string;
   role: string;
   is_admin: boolean;
+  read_only?: boolean;
   active: boolean;
   team_id: string | null;
   team_name: string | null;

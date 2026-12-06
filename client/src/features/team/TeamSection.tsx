@@ -9,7 +9,7 @@ import type { PersonRecord, TeamRecord } from '../../app/types/types';
 
 export interface MemberActions {
   /** Take the person off the team (the dustbin). */
-  onRemove: (person: PersonRecord) => void;
+  onRemove?: (person: PersonRecord) => void;
   /** Admin only: make this member the team's manager (the old manager becomes a member). */
   onMakeManager?: (person: PersonRecord) => void;
   /** Admin only: make or revoke admin. */
@@ -35,13 +35,14 @@ interface Props extends MemberActions {
   channelName?: string;
   /** Start folded (a filter with no match in this team). */
   defaultOpen?: boolean;
+  canEdit?: boolean;
 }
 
 /**
  * One team as a collapsible group: a header with the team, its manager and its actions, then one row per person.
  * Shared by the manager's own page (no role or admin controls) and the admin's Teams portal (all of them).
  */
-export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlack, onDeleteTeam, onEditChannel, onRename, channelName, defaultOpen = true, ...actions }: Props) {
+export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlack, onDeleteTeam, onEditChannel, onRename, channelName, defaultOpen = true, canEdit = true, ...actions }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const bodyId = `team-${team.id}`;
   const filtered = members.length !== totalMembers;
@@ -61,7 +62,7 @@ export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlac
           <span className="text-sm tabular-nums text-ink-subtle">{filtered ? `${members.length} of ${totalMembers}` : totalMembers}</span>
           <span className="hidden truncate text-sm text-ink-subtle sm:inline">{team.manager ? `Manager: ${team.manager.displayName}` : 'No manager yet'}</span>
         </button>
-        {onRename && (
+        {canEdit && onRename && (
           <button
             type="button"
             aria-label={`Rename ${team.name}`}
@@ -72,7 +73,7 @@ export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlac
             <PencilSimple size={14} aria-hidden />
           </button>
         )}
-        {onEditChannel && (
+        {canEdit && onEditChannel && (
           <button
             type="button"
             aria-label={`Standup channel of ${team.name}`}
@@ -85,7 +86,7 @@ export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlac
             <PencilSimple size={14} aria-hidden />
           </button>
         )}
-        {onPullFromSlack && (
+        {canEdit && onPullFromSlack && (
           <Button
             variant="outline"
             size="sm"
@@ -96,7 +97,7 @@ export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlac
             <SlackLogo size={14} aria-hidden />Pull from Slack
           </Button>
         )}
-        <Button variant="outline" size="sm" onClick={onAdd}><Plus size={14} aria-hidden />Add person</Button>
+        {canEdit && <Button variant="outline" size="sm" onClick={onAdd}><Plus size={14} aria-hidden />Add person</Button>}
         {onDeleteTeam && (
           <Button variant="ghost" size="icon" aria-label={`Delete team ${team.name}`} title="Delete team" onClick={onDeleteTeam}>
             <Trash size={16} aria-hidden />
@@ -106,7 +107,7 @@ export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlac
 
       {open && (
         <ul id={bodyId}>
-          {members.map((p) => <MemberRow key={p.id} person={p} {...actions} />)}
+        {members.map((p) => <MemberRow key={p.id} person={p} {...(canEdit ? actions : { onRemove: undefined })} />)}
           {members.length === 0 && (
             <li className="px-5 py-6 text-center text-sm text-ink-subtle">{totalMembers === 0 ? 'No one on this team yet.' : 'No one here matches.'}</li>
           )}
@@ -149,7 +150,7 @@ function MemberRow({ person, onRemove, onMakeManager, onToggleAdmin }: { person:
         <span className="w-[130px] text-sm text-ink-muted">{isManager ? 'Manager' : 'Member'}</span>
       )}
 
-      <Button
+      {onRemove && <Button
         variant="ghost"
         size="icon"
         disabled={isManager}
@@ -158,7 +159,7 @@ function MemberRow({ person, onRemove, onMakeManager, onToggleAdmin }: { person:
         onClick={() => onRemove(person)}
       >
         <Trash size={16} aria-hidden />
-      </Button>
+      </Button>}
     </li>
   );
 }

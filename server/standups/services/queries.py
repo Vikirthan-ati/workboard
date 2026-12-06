@@ -61,7 +61,11 @@ def list_for_team(db: Session, actor: Person, team_id: uuid.UUID) -> TeamPage:
     # to their board tasks; only the Suggestions page stops showing them.
     cutoff = datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)
     current_week = week_start(date.today())
-    checked_this_week = bool(team.standup_synced_at and week_start(team.standup_synced_at.date()) == current_week)
+    # `standup_synced_at` is stored as an aware UTC timestamp, while work weeks follow the server's local calendar
+    # (Asia/Kolkata in deployment). Near local midnight, its UTC date can still be the prior week.
+    checked_this_week = bool(
+        team.standup_synced_at and week_start(team.standup_synced_at.astimezone().date()) == current_week
+    )
     shown = db.scalars(
         select(TaskSuggestion)
         .where(TaskSuggestion.team_id == team.id, TaskSuggestion.state_at >= cutoff)

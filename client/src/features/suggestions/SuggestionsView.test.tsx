@@ -93,6 +93,18 @@ describe('SuggestionsView for an admin', () => {
     expect(screen.getByRole('button', { name: 'Add (0)' })).toBeInTheDocument();
   });
 
+  it('hides every suggestion mutation for a read-only next-level manager', () => {
+    h.me = { isManager: false, isAdmin: false, isNextLevel: true, readOnly: true, team: null, leadTeamIds: ['t1'], user: { id: 'nel' } };
+    h.teams = teams;
+    render(<SuggestionsView />);
+
+    expect(screen.getByText(/Read-only view of NPI/)).toBeInTheDocument();
+    expect(screen.getByText('Design weld jig')).toBeInTheDocument();
+    for (const label of ['Sync', 'Suggest', 'Suggest for Ravi', 'Add (0)', 'Select', 'Edit', 'Reject', 'Restore']) {
+      expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
+    }
+  });
+
   it('says so when there are no teams yet', () => {
     h.me = admin;
     h.teams = [];

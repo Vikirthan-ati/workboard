@@ -140,7 +140,7 @@ export function ManageUsersView() {
           </ErrorBoundary>
         </TabsContent>
 
-        <TabsContent value="users" className="mt-4"><ErrorBoundary label="The users list"><ManageUsersPanel teams={list} members={memberQueries.flatMap((query) => query.data ?? [])} isAdmin={me.isAdmin} leadTeamIds={me.leadTeamIds} /></ErrorBoundary></TabsContent>
+        <TabsContent value="users" className="mt-4"><ErrorBoundary label="The users list"><ManageUsersPanel teams={list} members={memberQueries.flatMap((query) => query.data ?? [])} isAdmin={me.isAdmin} leadTeamIds={me.leadTeamIds} readOnly={me.readOnly} /></ErrorBoundary></TabsContent>
 
         <TabsContent value="audit" className="mt-4"><ErrorBoundary label="The audit log"><AuditLog /></ErrorBoundary></TabsContent>
       </Tabs>

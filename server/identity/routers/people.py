@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from database.config import get_db
 from identity import schemas
 from identity.states import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
-from identity.services import admin_access, audit, directory, directory_sync, leads, person_removal, roles
+from identity.services import admin_access, audit, directory, directory_sync, leads, person_removal, read_only, roles
 from identity.services.lookup import get_person
 from models import Person
 from security import rate_limit
@@ -100,6 +100,18 @@ def set_admin(
     Admin is a switch separate from the team role, so a manager can also be an admin.
     """
     admin_access.set_admin(db, actor, person_id, body.is_admin, body.reason)
+    return get_person(db, person_id)
+
+
+@router.patch("/people/{person_id}/read-only", response_model=schemas.PersonResponse)
+def set_read_only(
+    person_id: uuid.UUID,
+    body: schemas.ReadOnlyToggle,
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Set whether a next-level manager may only view their teams. Admins only."""
+    read_only.set_read_only(db, actor, person_id, body.read_only, body.reason)
     return get_person(db, person_id)
 
 

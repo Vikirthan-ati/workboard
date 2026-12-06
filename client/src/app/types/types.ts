@@ -217,6 +217,7 @@ export interface Me {
   isManager: boolean;
   /** A next-level manager leads one or more teams but does not run one team. */
   isNextLevel?: boolean;
+  readOnly?: boolean;
   leadTeamIds?: string[];
   /** Null: runs no team. Admins can still read every team's board, read-only. */
   team: MyTeam | null;
@@ -466,6 +467,7 @@ export interface PersonRecord extends Person {
   teamName: string | null;
   role: TeamRole;
   isAdmin: boolean;
+  readOnly?: boolean;
   leadTeamIds?: string[];
   /** Tasks they hold that are not Done; only known for people read from a team's member list. */
   openTaskCount?: number | null;

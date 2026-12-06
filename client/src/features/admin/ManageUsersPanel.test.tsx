@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   changeRole: vi.fn(),
   setLeads: vi.fn(),
   removeNextLevel: vi.fn(),
+  setPersonReadOnly: vi.fn(),
   toast: vi.fn(),
 }));
 
@@ -17,10 +18,12 @@ vi.mock('./hooks', () => ({
   useChangePersonRole: () => ({ mutate: h.changeRole, isPending: false }),
   useSetPersonLeads: () => ({ mutate: h.setLeads, isPending: false }),
   useRemoveNextLevelManager: () => ({ mutate: h.removeNextLevel, isPending: false }),
+  useSetPersonReadOnly: () => ({ mutate: h.setPersonReadOnly, isPending: false }),
 }));
 vi.mock('../../app/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 vi.mock('../team/RemoveMemberDialog', () => ({ RemoveMemberDialog: () => null }));
 vi.mock('./PersonDialogs', () => ({ AdminToggleDialog: () => null }));
+vi.mock('./AddUserDialog', () => ({ AddUserDialog: () => null }));
 
 describe('ManageUsersPanel', () => {
   beforeEach(() => {
@@ -32,6 +35,7 @@ describe('ManageUsersPanel', () => {
     h.changeRole.mockReset();
     h.setLeads.mockReset();
     h.removeNextLevel.mockReset();
+    h.setPersonReadOnly.mockReset();
     h.toast.mockReset();
   });
 
@@ -76,5 +80,24 @@ describe('ManageUsersPanel', () => {
 
     expect(screen.getByRole('button', { name: 'Remove Nel Lead' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Remove Nel Lead' })).toHaveAttribute('title', 'Assign at least one team before removing');
+  });
+
+  it('lets an admin toggle read-only for a next-level manager', () => {
+    render(<ManageUsersPanel teams={[team()]} members={h.people} isAdmin />);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Read-only for Nel Lead' }));
+
+    expect(h.setPersonReadOnly).toHaveBeenCalledWith(
+      { personId: 'p2', readOnly: true },
+      expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
+    );
+  });
+
+  it('hides people editing controls from a read-only next-level manager', () => {
+    render(<ManageUsersPanel teams={[team()]} members={h.people} isAdmin={false} leadTeamIds={['t1']} readOnly />);
+
+    expect(screen.queryByRole('button', { name: 'Add user' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /Change role for/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Ravi Member from team' })).not.toBeInTheDocument();
   });
 });

@@ -26,8 +26,13 @@ def can_manage_team(actor: Person, team: Team) -> bool:
 
 
 def require_team_access(actor: Person, team: Team) -> None:
-    if not can_manage_team(actor, team):
+    if not can_act(actor, team):
         raise AppError("forbidden", "You can only manage a team you run or lead.", 403)
+
+
+def require_writable_lead(actor: Person) -> None:
+    if actor.role == ROLE_NEXT_LEVEL and actor.read_only and not actor.is_admin:
+        raise AppError("forbidden", "Read-only next-level managers cannot change people or roles.", 403)
 
 
 # ---- roles: the ladder (plan/TEAM_HIERARCHY.md section 2) ----
@@ -53,6 +58,7 @@ def effective_role(person: Person) -> str:
 def require_role_change(actor: Person, target: Person, to: str, *, onboarding_next_level: bool = False) -> None:
     """An admin may take any step. A next-level manager may only switch someone between Member and Manager, and only on
     a team they lead. Nobody else changes roles."""
+    require_writable_lead(actor)
     now = effective_role(target)
     if not is_admin(actor):
         team_step = now in (ROLE_MEMBER, ROLE_MANAGER) and to in (ROLE_MEMBER, ROLE_MANAGER)
@@ -104,12 +110,12 @@ def can_view_team(actor: Person, team: Team) -> bool:
 
 def can_act(actor: Person, team: Team) -> bool:
     """Create, edit, move, delete and comment: the team's manager, a lead of the team, or any admin."""
-    return can_manage_team(actor, team)
+    return can_manage_team(actor, team) and not (actor.role == ROLE_NEXT_LEVEL and actor.read_only and not actor.is_admin)
 
 
 def can_sync_standups(actor: Person, team: Team) -> bool:
     """Read people's standups and propose suggestions. It only stores suggestions to review; it never creates a task."""
-    return can_manage_team(actor, team)
+    return can_act(actor, team)
 
 
 def require_view_team(actor: Person, team: Team) -> None:
@@ -133,7 +139,7 @@ def can_delete_task(actor: Person, team: Team, status: str) -> bool:
 
 def can_comment(actor: Person, team: Team, status: str) -> bool:
     """Anyone who may act on the team may comment, until the task is Done."""
-    return can_view_team(actor, team) and status != "done"
+    return can_act(actor, team) and status != "done"
 
 
 def transitions_for(actor: Person, team: Team, status: str) -> list[Transition]:

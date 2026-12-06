@@ -3,7 +3,7 @@ import { ADMINS_KEY, DIRECTORY_KEY, getAdminCandidatesKey, getAuditKey, getChann
 import type { TeamRecord } from '../../../app/types/types';
 import {
   changeManager, changePersonRole, createTeam, deleteTeam, getAdmins, getAudit, getChannelName, getPeople, getStandupChannels, getTeamMembers, getTeams, renameTeam, removeNextLevelManager, searchPeople, setAdmin, setPersonLeads,
-  setStandupChannel, syncPeople,
+  setStandupChannel, syncPeople, setPersonReadOnly,
 } from '../../../services/api';
 import { useRefreshTeams } from '../../team/hooks';
 
@@ -106,4 +106,8 @@ export function useSetStandupChannel() {
 
 export function useSetAdmin() {
   return useMutation({ mutationFn: setAdmin, onSuccess: useRefreshTeams() });
+}
+
+export function useSetPersonReadOnly() {
+  return useMutation({ mutationFn: setPersonReadOnly, onSuccess: useRefreshTeams() });
 }

@@ -43,7 +43,8 @@ export function SuggestionsView() {
     if (canPickTeam && !teams.data) return <PageLoading label="Loading teams…" />;
     return <div className="mx-auto max-w-[720px] p-8"><EmptyState icon={ListChecks} title={canPickTeam ? 'No teams yet' : 'No team yet'} description={canPickTeam ? 'Create a team in Manage users first.' : 'You do not run a team yet.'} /></div>;
   }
-  return <SuggestionsPage me={me} teamId={teamId} canAct={canPickTeam || teamId === ownTeamId} teams={canPickTeam ? teams.data : undefined} onTeam={(id) => setSharedTeamSelection(id)} />;
+  const canAct = (canPickTeam || teamId === ownTeamId) && (!me.readOnly || me.isAdmin);
+  return <SuggestionsPage me={me} teamId={teamId} canAct={canAct} teams={canPickTeam ? teams.data : undefined} onTeam={(id) => setSharedTeamSelection(id)} />;
 }
 
 interface PageProps {
@@ -127,7 +128,7 @@ function SuggestionsPage({ me, teamId, canAct, teams, onTeam }: PageProps) {
         <div>
           <h1 className="font-display text-xl font-semibold text-ink">Suggestions</h1>
           <p className="mt-0.5 text-base text-ink-muted">
-            {canAct ? 'Tasks found in the standup notes. Tick the ones you want, then review them with Add.' : `Read-only view${teamName ? ` of ${teamName}` : ''}. You can sync it to check the standup connection; only the team’s manager reviews and adds the suggestions.`}
+            {canAct ? 'Tasks found in the standup notes. Tick the ones you want, then review them with Add.' : `Read-only view${teamName ? ` of ${teamName}` : ''}. You can view suggestions, but cannot change or add them.`}
           </p>
           <p className="mt-1 text-sm text-ink-subtle">{lastSyncedAt ? `Last sync ${formatDateTime(lastSyncedAt)}` : 'Not synced yet'}</p>
         </div>
@@ -140,20 +141,20 @@ function SuggestionsPage({ me, teamId, canAct, teams, onTeam }: PageProps) {
               </Select>
             </div>
           )}
-          <Button
+          {canAct && <Button
             variant="outline"
             disabled={sync.isPending || suggest.isPending || people.length === 0}
             onClick={runSync}
           >
             <ArrowsClockwise size={14} aria-hidden />{sync.isPending ? 'Syncing…' : 'Sync'}
-          </Button>
-          <Button
+          </Button>}
+          {canAct && <Button
             variant="outline"
             disabled={sync.isPending || suggest.isPending || people.length === 0}
             onClick={() => runSuggest(undefined, 'Suggested tasks for the team.')}
           >
             <Sparkle size={14} aria-hidden />{suggest.isPending && suggest.variables === undefined ? 'Suggesting…' : 'Suggest'}
-          </Button>
+          </Button>}
           {canAct && <Button disabled={live.size === 0} onClick={() => setReviewing(true)}>Add ({live.size})</Button>}
         </div>
       </div>
@@ -179,14 +180,14 @@ function SuggestionsPage({ me, teamId, canAct, teams, onTeam }: PageProps) {
           <div className="flex min-w-0 flex-col gap-4">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-md font-semibold text-ink">{current.person.displayName}{current.person.id === me.user.id && <span className="font-normal text-ink-subtle"> (you)</span>}</h2>
-              <Button
+              {canAct && <Button
                 size="sm"
                 variant="outline"
                 disabled={sync.isPending || suggest.isPending}
                 onClick={() => runSuggest(current.person.id, `Suggested tasks for ${current.person.displayName}.`)}
               >
                 <Sparkle size={14} aria-hidden />{suggest.isPending && suggest.variables === current.person.id ? 'Suggesting…' : `Suggest for ${current.person.displayName}`}
-              </Button>
+              </Button>}
             </div>
             <StandupBlocks post={current.standup} unavailable={standupProblem === 'not_configured' || standupProblem === 'unreadable'} />
             {current.suggestions.length === 0 ? (

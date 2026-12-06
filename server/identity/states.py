@@ -13,6 +13,7 @@ TEAM_LEAD_ADD = "team.lead_add"
 TEAM_LEAD_REMOVE = "team.lead_remove"
 ADMIN_GRANT = "admin.grant"
 ADMIN_REVOKE = "admin.revoke"
+PERSON_READ_ONLY = "person.read_only"
 DIRECTORY_SYNC = "directory.sync"  # one run of the people sync from Slack; the counts are in the entry's details
 # Written by the tasks feature into the same append-only log. A deleted task takes its own timeline with it, so the
 # delete entry carries a snapshot of the task and that timeline in `details`.

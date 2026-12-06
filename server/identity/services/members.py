@@ -16,7 +16,7 @@ from identity import states
 from identity.services import audit
 from identity.services.lookup import get_person, get_team
 from models import ROLE_MANAGER, Person, Task, Team
-from security.authorization import is_admin, require_team_access
+from security.authorization import is_admin, require_team_access, require_view_team
 from standups.services.suggestions import move_person_suggestions
 
 
@@ -25,7 +25,7 @@ from standups.services.suggestions import move_person_suggestions
 def list_members(db: Session, actor: Person, team_id: uuid.UUID) -> list[Person]:
     """Everyone on the team, the manager first. The manager is an assignee like the rest."""
     team = get_team(db, team_id)
-    require_team_access(actor, team)
+    require_view_team(actor, team)
     query = (
         select(Person)
         .where(Person.team_id == team.id)

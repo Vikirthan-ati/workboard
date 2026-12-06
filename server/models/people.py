@@ -24,6 +24,8 @@ class Person(Base):
     # The team role. Admin is a separate switch so a person can be a member or manager and an admin at once.
     role: Mapped[str] = mapped_column(String, default=ROLE_MEMBER, server_default=ROLE_MEMBER)
     is_admin: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # A next-level manager can retain team visibility without write access.
+    read_only: Mapped[bool] = mapped_column(default=False, server_default=false(), nullable=False)
     # NULL until someone puts the person on a team. A person is on at most one team.
     team_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("teams.id", ondelete="SET NULL", use_alter=True, name="fk_people_team_id")

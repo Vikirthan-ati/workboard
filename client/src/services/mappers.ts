@@ -46,7 +46,7 @@ export const mapPerson = (p: WireIdentity): PersonRecord => ({
     : p.role === 'next_level' ? 'next_level'
     : p.role === 'manager' ? 'manager'
     : p.team_id === null ? 'none' : 'member',
-  isAdmin: p.is_admin, leadTeamIds: p.lead_team_ids ?? [], openTaskCount: p.open_task_count ?? null,
+  isAdmin: p.is_admin, readOnly: p.read_only ?? false, leadTeamIds: p.lead_team_ids ?? [], openTaskCount: p.open_task_count ?? null,
 });
 
 export const mapTeam = (t: WireTeam): TeamRecord => ({
@@ -174,6 +174,7 @@ export function mapRealMe(self: WireIdentity, members: WireIdentity[], board: Pi
     user: { id: self.id, email: self.email, displayName: self.name, isAdmin: self.is_admin, active: self.active },
     isAdmin: self.is_admin,
     isNextLevel: self.role === 'next_level',
+    readOnly: self.read_only ?? false,
     leadTeamIds: self.lead_team_ids ?? [],
     isManager: mine,
     team: mine

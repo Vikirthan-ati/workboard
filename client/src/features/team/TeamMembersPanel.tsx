@@ -18,7 +18,7 @@ import { useTeamMembers } from './hooks';
  * The manager's own team: search, add from the directory, remove with the dustbin. Roles and admin access are the
  * admin's to change, so those controls are not drawn here. A manager need not give a reason for either change.
  */
-export function TeamMembersPanel({ team }: { team: { id: string; name: string } }) {
+export function TeamMembersPanel({ team, canEdit = true }: { team: { id: string; name: string }; canEdit?: boolean }) {
   const members = useTeamMembers(team.id);
   const [search, setSearch] = useState('');
   const [role, setRole] = useState<RoleFilter>('all');
@@ -47,19 +47,19 @@ export function TeamMembersPanel({ team }: { team: { id: string; name: string } 
     <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-raised">
       <PeopleFilters search={search} onSearch={setSearch} role={role} onRole={setRole} />
       <PeopleHeader adminControls={false} />
-      <TeamSection team={record} members={filterMembers(all, search, role)} totalMembers={all.length} onAdd={() => setAdding(true)} onPullFromSlack={() => setPulling(true)} onRemove={setRemoving} onEditChannel={() => setEditingChannel(true)} onRename={() => setRenaming(true)} channelName={channelName} />
-      <RenameTeamDialog team={renaming ? record : null} reasonOptional onClose={() => setRenaming(false)} />
-      <EditStandupChannelDialog team={editingChannel ? record : null} reasonOptional onClose={() => setEditingChannel(false)} />
-      <PullFromSlackDialog
+      <TeamSection team={record} members={filterMembers(all, search, role)} totalMembers={all.length} onAdd={() => setAdding(true)} onPullFromSlack={() => setPulling(true)} onRemove={setRemoving} onEditChannel={() => setEditingChannel(true)} onRename={() => setRenaming(true)} channelName={channelName} canEdit={canEdit} />
+      {canEdit && <RenameTeamDialog team={renaming ? record : null} reasonOptional onClose={() => setRenaming(false)} />}
+      {canEdit && <EditStandupChannelDialog team={editingChannel ? record : null} reasonOptional onClose={() => setEditingChannel(false)} />}
+      {canEdit && <PullFromSlackDialog
         team={pulling ? team : null}
         reasonOptional
         onClose={(added) => {
           setPulling(false);
           if (added) toast(`${added} ${added === 1 ? 'person' : 'people'} added to ${team.name}.`, 'success');
         }}
-      />
-      <AddMemberDialog open={adding} teamId={team.id} teamName={team.name} reasonOptional onClose={() => setAdding(false)} />
-      {removing && <RemoveMemberDialog team={team} person={removing} reasonOptional onClose={() => setRemoving(null)} />}
+      />}
+      {canEdit && <AddMemberDialog open={adding} teamId={team.id} teamName={team.name} reasonOptional onClose={() => setAdding(false)} />}
+      {canEdit && removing && <RemoveMemberDialog team={team} person={removing} reasonOptional onClose={() => setRemoving(null)} />}
     </div>
   );
 }

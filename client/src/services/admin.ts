@@ -8,6 +8,11 @@ export async function setAdmin(p: { personId: string; isAdmin: boolean; reason: 
   await apiClient.patch(`/people/${p.personId}/admin`, { is_admin: p.isAdmin, reason: p.reason });
 }
 
+export async function setPersonReadOnly(p: { personId: string; readOnly: boolean }): Promise<PersonRecord> {
+  const { data } = await apiClient.patch<WireIdentity>(`/people/${p.personId}/read-only`, { read_only: p.readOnly });
+  return mapPerson(data);
+}
+
 /**
  * Refresh the people directory from the Slack workspace now (admins only): the run the server makes every week. People in
  * Slack are added or refreshed, people who left are made inactive (never deleted), and the run is audited under the

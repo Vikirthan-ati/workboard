@@ -27,6 +27,7 @@ class PersonResponse(BaseModel):
     slack_user_id: str
     role: str
     is_admin: bool
+    read_only: bool = False
     active: bool
     team_id: uuid.UUID | None
     team_name: str | None
@@ -134,6 +135,11 @@ class MemberRemove(BaseModel):
 class AdminToggle(BaseModel):
     is_admin: bool
     reason: str = Field(max_length=MAX_REASON_LENGTH)
+
+
+class ReadOnlyToggle(BaseModel):
+    read_only: bool
+    reason: str | None = Field(default=None, max_length=MAX_REASON_LENGTH)
 
 
 class RoleChange(BaseModel):

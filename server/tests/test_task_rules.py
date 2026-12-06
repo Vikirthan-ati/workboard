@@ -58,6 +58,25 @@ def test_a_next_level_manager_acts_only_on_the_teams_they_lead(team):
     assert transitions_for(lead, other, "todo") == []
 
 
+def test_a_read_only_next_level_manager_can_view_but_cannot_change_led_teams(team):
+    team.id = uuid.uuid4()
+    lead = person(role="next_level", read_only=True)
+    lead.leads = [TeamLead(person_id=lead.id, team_id=team.id)]
+
+    assert can_view_team(lead, team)
+    assert not can_act(lead, team)
+    assert not can_comment(lead, team, "todo")
+    assert transitions_for(lead, team, "todo") == []
+    assert not can_delete_task(lead, team, "todo")
+
+
+def test_admin_access_overrides_the_read_only_setting(team):
+    admin = person(role="next_level", is_admin=True, read_only=True)
+    admin.leads = []
+
+    assert can_act(admin, team)
+
+
 def test_lead_rows_mean_nothing_unless_the_person_holds_the_next_level_role(team):
     team.id = uuid.uuid4()
     manager_of_another = person(role="manager")

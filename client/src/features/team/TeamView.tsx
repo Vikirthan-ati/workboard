@@ -41,7 +41,7 @@ export function TeamView() {
         )}
       </div>
       <ErrorBoundary label="The team list">
-        <TeamMembersPanel team={team} />
+        <TeamMembersPanel team={team} canEdit={!me.readOnly} />
       </ErrorBoundary>
     </div>
   );
