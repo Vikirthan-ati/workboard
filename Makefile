@@ -40,7 +40,7 @@ help:
 	@echo ""
 	@echo "Production (docker-compose.yml: database + API; no seeds, no dev sign-in):"
 	@echo "make prod-up    build and start the stack (database, API, Slack listener, standup scheduler, weekly people sync, frontend, nginx; migrations run on start), then sync the people from Slack once"
-	@echo "make prod-deploy  back up and deploy the pushed main commit over SSH (RUN_TESTS=0 skips tests; default is 1)"
+	@echo "make prod-deploy  back up and deploy the pushed main commit over SSH (asks to run tests; Enter defaults to 1, RUN_TESTS=0 skips)"
 	@echo "make slack-dev  run the Slack listener (DM buttons) beside make api-dev; make dev starts it too"
 	@echo "make prod-sync-people  just the people sync from Slack, once, against the running prod stack"
 	@echo "make prod-standup-snapshot  copy the standup app's database to standup-snapshot/ (the API reads that copy); run once before the first prod-up, then from cron"
@@ -162,9 +162,10 @@ prod-up: prod-backup
 # Deploy one pushed main commit. Images are built here and streamed to the server; server code is fast-forwarded,
 # migrations run in the server container's startup command, and the API healthcheck gates completion.
 # Usage: make prod-deploy DEPLOY_HOST=user@host DEPLOY_PATH=/path/to/workboard-plan [RUN_TESTS=0]
+# By default, asks whether to run tests; pressing Enter means yes. RUN_TESTS=0 skips the prompt and the tests.
 DEPLOY_HOST ?=
 DEPLOY_PATH ?=
-RUN_TESTS ?=1
+RUN_TESTS ?=prompt
 define PROD_DEPLOY_SCRIPT
 set -euo pipefail
 host="$${DEPLOY_HOST:-}"; path="$${DEPLOY_PATH:-}"
@@ -175,7 +176,19 @@ if [ -z "$$path" ]; then printf 'Clone path on server: '; read -r path; fi
 [ -z "$$(git status --porcelain)" ] || { echo 'Working tree must be clean before deploy.'; exit 1; }
 git fetch origin main
 [ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ] || { echo 'Local main must match origin/main.'; exit 1; }
-[ "$(RUN_TESTS)" = 0 ] || $(MAKE) test
+if [ "$(RUN_TESTS)" = prompt ]; then
+  printf 'Run tests before deploying? [1/0] (default 1): '
+  run_tests_choice=''
+  if [ -t 0 ]; then read -r run_tests_choice || true; fi
+  run_tests_choice="$${run_tests_choice:-1}"
+else
+  run_tests_choice="$(RUN_TESTS)"
+fi
+case "$$run_tests_choice" in
+  1) $(MAKE) test ;;
+  0) echo 'Skipping tests (RUN_TESTS=0).' ;;
+  *) echo 'Choose 1 to run tests or 0 to skip them.'; exit 1 ;;
+esac
 docker compose config -q
 printf -v qpath '%q' "$$path"
 ssh "$$host" "cd $$qpath && test -f .env && docker compose config -q"
