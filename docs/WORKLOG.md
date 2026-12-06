@@ -30,7 +30,7 @@ Day-by-day record for people who were not there. Newest entry first. Commit ids 
 
 **How it was checked.** `make e2e` passed all 9 browser tests. `make typecheck` and `git diff --check` passed. The E2E run uses a throwaway database and blank Slack tokens.
 
-**What is still open.** The E2E fix is not yet in a PR. Unrelated local planning files remain untracked and were not included.
+**What is still open.** PR #7 is open against `dev` and awaiting review. Unrelated local planning files remain untracked and were not included.
 
 ## 6 Dec 2026: manager routes, task updates, Slack files and deployment (complete)
 
