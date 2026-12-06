@@ -34,9 +34,8 @@ def require_team_access(actor: Person, team: Team) -> None:
 
 ROLE_NONE = "none"  # in the directory, on no team, not an admin
 ROLE_ADMIN = "admin"
-# An admin may onboard a Slack directory person directly as a next-level manager; subsequent role changes follow the ladder.
 ROLE_STEPS: dict[str, set[str]] = {
-    ROLE_NONE: {ROLE_MEMBER, ROLE_MANAGER, ROLE_NEXT_LEVEL},
+    ROLE_NONE: {ROLE_MEMBER, ROLE_MANAGER},
     ROLE_MEMBER: {ROLE_MANAGER},
     ROLE_MANAGER: {ROLE_MEMBER, ROLE_NEXT_LEVEL},
     ROLE_NEXT_LEVEL: {ROLE_MANAGER, ROLE_ADMIN},
@@ -51,7 +50,7 @@ def effective_role(person: Person) -> str:
     return person.role
 
 
-def require_role_change(actor: Person, target: Person, to: str) -> None:
+def require_role_change(actor: Person, target: Person, to: str, *, onboarding_next_level: bool = False) -> None:
     """An admin may take any step. A next-level manager may only switch someone between Member and Manager, and only on
     a team they lead. Nobody else changes roles."""
     now = effective_role(target)
@@ -61,7 +60,7 @@ def require_role_change(actor: Person, target: Person, to: str) -> None:
             raise AppError("forbidden", "You can only switch people between Member and Manager on teams you lead.", 403)
     if to == now:
         raise AppError("role_unchanged", "That person already has that role.", 409)
-    if to not in ROLE_STEPS[now]:
+    if to not in ROLE_STEPS[now] and not (now == ROLE_NONE and to == ROLE_NEXT_LEVEL and onboarding_next_level and is_admin(actor)):
         raise AppError("invalid_role_step", "A role moves one step at a time.", 409)
 
 

@@ -32,7 +32,9 @@ def change_role(
     person = get_person(db, person_id, lock=True)
     now = effective_role(person)
     old_team_id = person.team_id
-    require_role_change(actor, person, to)
+    # New Slack-directory onboarding can assign a next-level manager when the
+    # admin supplies the explicit team selection used by the Add User flow.
+    require_role_change(actor, person, to, onboarding_next_level=team_ids is not None)
     if not person.active and to != ROLE_MEMBER:
         raise AppError("person_inactive", "An inactive person cannot take that role.", 409)
 
@@ -49,7 +51,7 @@ def change_role(
                     _start_leading(db, actor, person, lead_team, reason_text)
     elif to == ROLE_MANAGER:
         team_in_play = get_team(db, person.team_id, lock=True) if now == ROLE_MEMBER else _take_a_team(db, team_id)
-        if now not in (ROLE_MEMBER, ROLE_MANAGER) and team_in_play.manager_id != replacement_id:
+        if now not in (ROLE_MEMBER, ROLE_MANAGER) and replacement_id is not None and team_in_play.manager_id != replacement_id:
             raise AppError(
                 "manager_replacement_confirmation_required",
                 "Confirm the current manager replacement before assigning this person as manager.",

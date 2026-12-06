@@ -80,7 +80,7 @@ export function AddUserDialog({ open, teams, members, isAdmin, onClose }: { open
       changeRole.mutate({
         personId: person.id,
         role,
-        teamId: role === 'member' || role === 'manager' ? teamId : undefined,
+        teamId: role === 'manager' ? teamId : undefined,
         teamIds: needsLeadTeams ? teamIds : undefined,
         replacementId: role === 'manager' ? team?.manager?.id : promotingManager ? replacementId || undefined : undefined,
         reason,
