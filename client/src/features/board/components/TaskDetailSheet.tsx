@@ -4,7 +4,7 @@ import { ArrowBendUpLeft, ChatCircle, Clock, DownloadSimple, File, PencilSimple,
 import { Avatar } from '../../../app/components/ui/avatar';
 import { Badge } from '../../../app/components/ui/badge';
 import { Button } from '../../../app/components/ui/button';
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../../app/components/ui/dialog';
+import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../../app/components/ui/dialog';
 import { Label } from '../../../app/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../../app/components/ui/select';
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../../../app/components/ui/sheet';
@@ -23,6 +23,7 @@ function AttachmentMessage({ file, canOpenSlack }: { file: ActivityAttachment; c
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [imageOpen, setImageOpen] = useState(false);
   const { toast } = useToast();
   const isMedia = /^(image|video|audio)\//.test(file.mimetype);
   async function download() {
@@ -63,7 +64,27 @@ function AttachmentMessage({ file, canOpenSlack }: { file: ActivityAttachment; c
 
   return (
     <div className="mt-2 overflow-hidden rounded-lg border border-line bg-surface-subtle">
-      {src && !failed && file.mimetype.startsWith('image/') && <div className="flex justify-center p-2"><img src={src} alt={file.name} className="max-h-80 max-w-full object-contain" /></div>}
+      {src && !failed && file.mimetype.startsWith('image/') && (
+        <button
+          type="button"
+          aria-label={`Open image: ${file.name}`}
+          onClick={() => setImageOpen(true)}
+          className="flex w-full cursor-zoom-in justify-center p-2 focus-ring"
+        >
+          <img src={src} alt={file.name} className="max-h-80 max-w-full object-contain" />
+        </button>
+      )}
+      <Dialog open={imageOpen} onOpenChange={setImageOpen}>
+        <DialogContent className="max-h-[96vh] w-[96vw] max-w-[1200px]">
+          <DialogHeader>
+            <DialogTitle>{file.name}</DialogTitle>
+            <DialogCloseButton />
+          </DialogHeader>
+          <DialogBody className="flex items-center justify-center p-3">
+            {src && <img src={src} alt={file.name} className="max-h-[calc(96vh-6rem)] max-w-full object-contain" />}
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
       {src && !failed && file.mimetype.startsWith('video/') && <div className="flex justify-center"><video src={src} controls preload="metadata" className="max-h-80 max-w-full" aria-label={file.name} /></div>}
       {src && !failed && file.mimetype.startsWith('audio/') && <audio src={src} controls preload="metadata" className="w-full p-3" aria-label={file.name} />}
       {isMedia && !src && !failed && <p className="p-4 text-center text-sm text-ink-subtle">Loading preview…</p>}

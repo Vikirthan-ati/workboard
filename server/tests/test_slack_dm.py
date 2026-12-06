@@ -278,11 +278,15 @@ def test_a_new_task_sends_its_assignee_a_dm_card_and_remembers_where(db, world, 
 
     assert res.status_code == 201
     assert slack["opened"] == ["U0RAVI1234"]
-    [post] = slack["posted"]
+    post = next(post for post in slack["posted"] if post["thread_ts"] is None)
     assert post["channel"] == "D-U0RAVI1234" and post["color"] == "#cf3f3f" and "Design weld jig" in post["text"]
     assert post["thread_ts"] is None and control_ids(post["blocks"]) == [blocks.STATUS_ACTION]
+    [prompt] = [post for post in slack["posted"] if post["thread_ts"]]
+    assert prompt["text"] == f"Please post your updates on this thread for task {res.json()['number']}"
+    assert prompt["thread_ts"] == post["ts"] and prompt["color"] is None
     [row] = dms(db)
     assert (row.status, row.dm_channel, row.message_ts, row.person_id) == ("sent", "D-U0RAVI1234", "1700000000.000001", world["ravi"].id)
+    assert [m.ts for m in db.scalars(select(SlackDmMessage).where(SlackDmMessage.dm_id == row.id))] == [prompt["ts"]]
 
 
 def test_people_with_a_made_up_slack_id_and_unset_up_slack_get_no_card(db, world, slack, monkeypatch):
@@ -351,7 +355,8 @@ def test_a_move_with_a_reason_is_posted_in_the_thread_so_the_assignee_can_see_wh
 
     move_on_board(world, task_id, "done", "Verified on the rig.\nShip it & celebrate")
 
-    post = next(post for post in slack["posted"] if post["thread_ts"] and post["color"] == blocks.MANAGER_BAR)
+    post = next(post for post in slack["posted"] if post["thread_ts"] and "Moved it to" in str(post["blocks"]))
+    assert post["color"] is None
     body = post["blocks"][0]["text"]["text"]
     assert body.startswith("*Asha* · manager\nMoved it to *Done*\n> Verified on the rig.\n> Ship it &amp; celebrate")
     assert post["text"] == "Asha moved it to Done: Verified on the rig.\nShip it & celebrate"
@@ -363,7 +368,8 @@ def test_a_move_without_a_reason_is_still_posted_in_the_thread(db, world, slack)
 
     move_on_board(world, task_id, "in_progress")
 
-    post = next(post for post in slack["posted"] if post["thread_ts"] and post["color"] == blocks.MANAGER_BAR)
+    post = next(post for post in slack["posted"] if post["thread_ts"] and "Moved it to" in str(post["blocks"]))
+    assert post["color"] is None
     assert "Moved it to *In Progress*" in post["blocks"][0]["text"]["text"] and ">" not in post["blocks"][0]["text"]["text"]
 
 
@@ -378,12 +384,13 @@ def test_send_back_and_reopen_reasons_are_posted_too(db, world, slack):
     assert "Moved it to *In Progress*\n> Drawing is missing the tolerance." in slack["posted"][0]["blocks"][0]["text"]["text"]
 
 
-def test_an_assignees_own_reason_is_kept_in_the_thread_with_their_bar(db, world, slack):
+def test_an_assignees_own_reason_is_kept_in_the_thread_without_a_color_bar(db, world, slack):
     task = make_sent_card(db, world, "in_progress")
 
     assert interactions.move("U0RAVI1234", str(task.id), "blocked", "Waiting on the supplier") is None
 
-    post = next(post for post in slack["posted"] if post["thread_ts"] and post["color"] == blocks.ASSIGNEE_BAR)
+    post = next(post for post in slack["posted"] if post["thread_ts"] and "Moved it to" in str(post["blocks"]))
+    assert post["color"] is None
     assert "*Ravi* · you\nMoved it to *Blocked*\n> Waiting on the supplier" in post["blocks"][0]["text"]["text"]
 
 
@@ -397,8 +404,19 @@ def test_choosing_a_status_moves_the_task_and_redraws_the_card(db, world, slack)
     db.expire_all()
     assert db.get(Task, task.id).status == "in_progress"
     assert selected(controls_for(db, slack, task.id)["blocks"]) == "In Progress"
-    post = next(post for post in slack["posted"] if post["thread_ts"] == "5.5" and post["color"] == blocks.ASSIGNEE_BAR)
+    action_block = next(b for b in controls_for(db, slack, task.id)["blocks"] if b["type"] == "actions")
+    assert action_block["block_id"].endswith("_in_progress")
+    post = next(post for post in slack["posted"] if post["thread_ts"] == "5.5" and "Moved it to" in str(post["blocks"]))
     assert "Moved it to *In Progress*" in post["blocks"][0]["text"]["text"]
+
+
+def test_a_stale_same_status_selection_refreshes_the_card_and_explains_the_current_status(db, world, slack):
+    task = make_sent_card(db, world, "in_progress")
+
+    message = interactions.move("U0RAVI1234", str(task.id), "in_progress", None)
+
+    assert message == "This task is already In Progress. I've refreshed the Slack card."
+    assert selected(controls_for(db, slack, task.id)["blocks"]) == "In Progress"
 
 
 def test_moving_back_is_allowed_and_asks_for_a_reason(db, world, slack):
@@ -495,17 +513,17 @@ def test_who_may_comment_from_slack_and_what(db, world, actor, status, text, cod
     assert err.value.code == code
 
 
-def test_pressing_comment_saves_it_and_posts_it_in_the_cards_thread_with_the_assignees_bar(db, world, slack):
+def test_pressing_comment_saves_it_and_posts_it_in_the_cards_thread_without_a_color_bar(db, world, slack):
     task = make_sent_card(db, world)
 
     assert interactions.comment("U0RAVI1234", str(task.id), "  Parts arrived. ") is None
 
-    [post] = slack["posted"]
-    assert post["thread_ts"] == "5.5" and post["channel"] == "D1" and post["color"] == blocks.ASSIGNEE_BAR
+    post = next(post for post in slack["posted"] if post["text"] == "Ravi: Parts arrived.")
+    assert post["thread_ts"] == "5.5" and post["channel"] == "D1" and post["color"] is None
     assert post["blocks"][0]["text"]["text"] == "*Ravi* · you\nParts arrived."
     db.expire_all()
     assert db.scalar(select(TaskActivity.note).where(TaskActivity.task_id == task.id, TaskActivity.kind == "comment")) == "Parts arrived."
-    assert [m.ts for m in db.scalars(select(SlackDmMessage))] == ["1700000000.000001"]  # remembered, so the thread can be removed later
+    assert post["ts"] in [m.ts for m in db.scalars(select(SlackDmMessage))]  # remembered, so the thread can be removed later
 
 
 @pytest.mark.parametrize("who,text,fragment", [
@@ -537,7 +555,7 @@ def board_comment(world, task_id, who, text):
     return world["directory"].call(who, "POST", f"/tasks/{task_id}/comments", json={"body": text})
 
 
-def test_a_comment_on_the_board_appears_in_the_assignees_thread_with_the_managers_bar(db, world, slack):
+def test_a_comment_on_the_board_appears_in_the_assignees_thread_without_a_color_bar(db, world, slack):
     task_id = create(world, "Design weld jig", world["ravi"]).json()["id"]
     slack["posted"].clear()
 
@@ -545,7 +563,7 @@ def test_a_comment_on_the_board_appears_in_the_assignees_thread_with_the_manager
 
     assert res.status_code == 201
     [post] = slack["posted"]
-    assert post["thread_ts"] == "1700000000.000001" and post["color"] == blocks.MANAGER_BAR  # under the card
+    assert post["thread_ts"] == "1700000000.000001" and post["color"] is None  # under the card
     assert post["blocks"][0]["text"]["text"] == "*Asha* · manager\nPlease share the drawing."
 
 
@@ -691,7 +709,9 @@ def test_the_new_assignee_gets_what_was_already_said_and_done_under_their_card(d
     assert "Please use the new drawing." in text and "Moved it to *In Progress*" in text and "> Waiting on parts" in text
     assert "*Asha* · manager" in text and "*Ravi* · previous assignee" in text  # who said it, never "you" for the earlier assignee
     assert "· you" not in text
-    assert [m.ts for m in db.scalars(select(SlackDmMessage).where(SlackDmMessage.dm_id == new.id))] == [handover["ts"]]
+    assert {m.ts for m in db.scalars(select(SlackDmMessage).where(SlackDmMessage.dm_id == new.id))} == {
+        p["ts"] for p in slack["posted"] if p["channel"] == "D-U0OMAR5678" and p["thread_ts"] == new.message_ts
+    }
 
 
 def test_what_is_said_after_the_reassignment_goes_to_the_new_thread_and_the_old_card_stays_closed(db, world, slack, omar):
@@ -843,7 +863,7 @@ def test_deleting_a_task_removes_its_card_and_the_replies_under_it_from_slack_an
     board_comment(world, task_id, world["asha"], "Please share the drawing.")  # a reply under the card
     [card] = dms(db)
     messages = list(db.scalars(select(SlackDmMessage.ts).where(SlackDmMessage.dm_id == card.id).order_by(SlackDmMessage.created_at)))
-    assert len(messages) == 1
+    assert len(messages) == 2  # the initial update prompt and the board comment
 
     assert delete_task(world, task_id).status_code == 204
 

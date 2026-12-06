@@ -40,8 +40,12 @@ def move(slack_user_id: str, task_id: str, to: str, reason: str | None) -> str |
             commands.move_task_as_assignee(db, person, task_uuid, to, reason, source="slack")
         except AppError as err:
             db.rollback()
+            current_status = db.scalar(select(Task.status).where(Task.id == task_uuid))
             dm.refresh_card(task_uuid)  # the dropdown showed the choice before it was refused: put it back
             home.publish(slack_user_id)
+            if err.code == "invalid_transition" and current_status == to:
+                label = blocks.STATUS_LABEL.get(to, to)
+                return f"This task is already {label}. I've refreshed the Slack card."
             return err.message
         person_id = person.id
         team_id = db.scalar(select(Task.team_id).where(Task.id == task_uuid))

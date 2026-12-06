@@ -107,7 +107,7 @@ def card(
         "elements": [{"type": "mrkdwn", "text": f"Assigned by: {assigned_by}"}],
     })
     if assignee_transitions_for(assignee, task):
-        blocks.append({"type": "actions", "block_id": f"wb_card_actions_{task.id}", "elements": [_status_select(task)]})
+        blocks.append({"type": "actions", "block_id": f"wb_card_actions_{task.id}_{task.status}", "elements": [_status_select(task)]})
     if task.status == "review":
         blocks.append(_note("Waiting for your manager to review it. You can still move it back."))
     elif task.status == "done":
@@ -234,21 +234,10 @@ def _note(text: str) -> dict:
     return {"type": "context", "elements": [{"type": "mrkdwn", "text": text}]}
 
 
-# The bar beside a comment tells the two sides apart: the manager's (or an admin's) in the app's teal, the assignee's own in
-# a neutral grey. (Slack cannot right-align a message, and the two-column trick collapses in the narrow Thread panel.)
-MANAGER_BAR = "#3cbfad"
-ASSIGNEE_BAR = "#c9cfdd"
-
-
 def comment_line(author: str, role: str, text: str) -> tuple[str, list[dict]]:
     """A comment as it appears in the card's thread: who said it and in what role, then what they said."""
     body = f"*{escape(author)}* · {escape(role)}\n{escape(text)}"
     return f"{author}: {text}", [{"type": "section", "text": {"type": "mrkdwn", "text": body}}]
-
-
-def comment_color(role: str) -> str:
-    return ASSIGNEE_BAR if role == "you" else MANAGER_BAR
-
 
 def move_line(author: str, role: str, to: str, note: str) -> tuple[str, list[dict]]:
     """A status move with its reason as it appears in the card's thread: who moved it and where, then the reason as a quote
@@ -442,7 +431,7 @@ def home_view(
             actions = [_status_select(task)] if assignee_transitions_for(person, task) else []
             if url := (reply_urls or {}).get(str(task.id)):
                 actions.append(_details_button(url))
-            blocks.append({"type": "actions", "block_id": f"wb_home_{task.id}", "elements": actions})
+            blocks.append({"type": "actions", "block_id": f"wb_home_{task.id}_{task.status}", "elements": actions})
             count += 1
     if count < len(shown):
         blocks.append(_note(f"Showing the first {count} of {len(shown)} tasks. Finish or move some to see the rest."))
