@@ -51,9 +51,9 @@ export async function getPeople(): Promise<PersonRecord[]> {
 }
 
 /** Move a person one step through the role ladder. The server validates the ladder and any required team/replacement. */
-export async function changePersonRole(p: { personId: string; role: 'member' | 'manager' | 'next_level' | 'admin'; teamId?: string; replacementId?: string; reason?: string }): Promise<PersonRecord> {
+export async function changePersonRole(p: { personId: string; role: 'member' | 'manager' | 'next_level' | 'admin'; teamId?: string; teamIds?: string[]; replacementId?: string; reason?: string }): Promise<PersonRecord> {
   const { data } = await apiClient.patch<WireIdentity>(`/people/${p.personId}/role`, {
-    role: p.role, team_id: p.teamId, replacement_id: p.replacementId, reason: p.reason,
+    role: p.role, team_id: p.teamId, team_ids: p.teamIds, replacement_id: p.replacementId, reason: p.reason,
   });
   return mapPerson(data);
 }

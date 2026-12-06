@@ -34,9 +34,9 @@ def require_team_access(actor: Person, team: Team) -> None:
 
 ROLE_NONE = "none"  # in the directory, on no team, not an admin
 ROLE_ADMIN = "admin"
-# A role moves one step at a time, because a next-level manager manages managers, not members.
+# An admin may onboard a Slack directory person directly as a next-level manager; subsequent role changes follow the ladder.
 ROLE_STEPS: dict[str, set[str]] = {
-    ROLE_NONE: {ROLE_MEMBER, ROLE_MANAGER},
+    ROLE_NONE: {ROLE_MEMBER, ROLE_MANAGER, ROLE_NEXT_LEVEL},
     ROLE_MEMBER: {ROLE_MANAGER},
     ROLE_MANAGER: {ROLE_MEMBER, ROLE_NEXT_LEVEL},
     ROLE_NEXT_LEVEL: {ROLE_MANAGER, ROLE_ADMIN},

@@ -137,12 +137,13 @@ class AdminToggle(BaseModel):
 
 
 class RoleChange(BaseModel):
-    """The role to move to. `team_id` is for a person who sits on no team yet (to Member or Manager); `replacement_id`
+    """The role to move to. `team_id` selects one team; `team_ids` selects teams for a new next-level manager; `replacement_id`
     is the member who takes over when a manager steps down."""
 
     role: Literal["member", "manager", "next_level", "admin"]
     reason: str | None = Field(default=None, max_length=MAX_REASON_LENGTH)
     team_id: uuid.UUID | None = None
+    team_ids: list[uuid.UUID] | None = Field(default=None, max_length=200)
     replacement_id: uuid.UUID | None = None
 
 

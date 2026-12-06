@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CaretDown, Trash } from '@phosphor-icons/react';
+import { CaretDown, Plus, Trash } from '@phosphor-icons/react';
 import { Avatar } from '../../app/components/ui/avatar';
 import { Badge } from '../../app/components/ui/badge';
 import { Button } from '../../app/components/ui/button';
@@ -14,6 +14,7 @@ import { useChangePersonRole, usePeopleDirectory, useRemoveNextLevelManager, use
 import { RemoveMemberDialog } from '../team/RemoveMemberDialog';
 import { ReasonFormDialog } from '../team/ReasonFormDialog';
 import { AdminToggleDialog } from './PersonDialogs';
+import { AddUserDialog } from './AddUserDialog';
 import { PeopleFilters } from '../team/PeopleFilters';
 import type { RoleFilter } from '../team/memberFilter';
 import { filterMembers } from '../team/memberFilter';
@@ -45,6 +46,7 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
   const [removing, setRemoving] = useState<PersonRecord | null>(null);
   const [removingNextLevel, setRemovingNextLevel] = useState<PersonRecord | null>(null);
   const [revokingAdmin, setRevokingAdmin] = useState<PersonRecord | null>(null);
+  const [addingUser, setAddingUser] = useState(false);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ admins: true, next_level: true, managers: true, members: true });
@@ -55,9 +57,9 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
   const filtered = filterMembers(visible, search, roleFilter);
   const byRole = useMemo(() => ({
     admins: filtered.filter((p) => p.isAdmin),
-    next_level: filtered.filter((p) => !p.isAdmin && p.role === 'next_level'),
-    managers: filtered.filter((p) => !p.isAdmin && p.role === 'manager'),
-    members: filtered.filter((p) => !p.isAdmin && p.role === 'member'),
+    next_level: filtered.filter((p) => p.role === 'next_level'),
+    managers: filtered.filter((p) => p.role === 'manager'),
+    members: filtered.filter((p) => p.role === 'member'),
   }), [filtered]);
 
   function beginRoleChange(person: PersonRecord, to: TeamRole) {
@@ -112,6 +114,13 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
   return (
     <div className="flex flex-col gap-3">
       <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-raised">
+        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
+          <div>
+            <p className="font-semibold text-ink">People and roles</p>
+            <p className="text-sm text-ink-subtle">Sync people from Slack, then assign team access or admin access.</p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => setAddingUser(true)}><Plus size={14} aria-hidden />Add user</Button>
+        </div>
         <PeopleFilters search={search} onSearch={setSearch} role={roleFilter} onRole={setRoleFilter} />
         <div className="flex items-center gap-4 border-b border-line px-5 py-2 text-sm text-ink-subtle" aria-hidden><span className="flex-1 pl-12">Person</span><span className="w-[170px] text-center">Leads</span><span className="w-[130px]">Role</span><span className="size-9" /></div>
       {sections.map(([key, label]) => (
@@ -121,6 +130,20 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
           </button>
           {openGroups[key] && <ul>{byRole[key].map((person) => {
             const next = NEXT_ROLE[person.isAdmin && person.role === 'none' ? 'admin' : person.role];
+            const adminRow = key === 'admins';
+            const roleLabel = adminRow || (person.isAdmin && person.role === 'none') ? 'Admin' : ROLE_LABEL[person.role];
+            const removeDisabled = adminRow
+              ? false
+              : person.role === 'next_level'
+                ? !isAdmin || (person.leadTeamIds ?? []).length === 0
+                : person.role === 'manager' || !person.teamId;
+            const removeTitle = adminRow
+              ? 'Revoke admin access'
+              : person.role === 'next_level'
+                ? (person.leadTeamIds ?? []).length === 0 ? 'Assign at least one team before removing' : 'Remove next-level manager'
+                : person.role === 'manager'
+                  ? 'Replace the team manager first'
+                  : person.teamId ? 'Remove from team' : 'No team membership to remove';
             return <li key={person.id} className="flex flex-wrap items-center gap-3 border-t border-line px-5 py-3 first:border-t-0">
               <div className="flex min-w-0 flex-1 items-center gap-3"><Avatar size="md" name={person.displayName} /><div className="min-w-0"><span className="block truncate font-medium text-ink">{person.displayName} {!person.active && <Badge tone="neutral" className="ml-1">Inactive</Badge>}</span><span className="block truncate text-sm text-ink-subtle">{person.email}{person.teamName ? ` · ${person.teamName}` : ''}</span></div></div>
               <div className="flex w-[170px] flex-wrap items-center justify-center gap-2">
@@ -130,7 +153,7 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
               </div>
               <div className="flex w-[130px] items-center">
                 {person.active && next.length > 0 && <Select value="current" onValueChange={(v) => beginRoleChange(person, v as TeamRole)}>
-                  <SelectTrigger aria-label={`Change role for ${person.displayName}`} className="w-[130px] py-1.5 text-sm"><SelectValue>{person.isAdmin && person.role === 'none' ? 'Admin' : ROLE_LABEL[person.role]}</SelectValue></SelectTrigger>
+                  <SelectTrigger aria-label={`Change role for ${person.displayName}`} className="w-[130px] py-1.5 text-sm"><SelectValue>{roleLabel}</SelectValue></SelectTrigger>
                   <SelectContent>{next.map((r) => <SelectItem key={r} value={r}>{ROLE_LABEL[r]}</SelectItem>)}</SelectContent>
                 </Select>}
               </div>
@@ -138,10 +161,10 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
                 <Button
                   variant="ghost"
                   size="icon"
-                  disabled={person.role === 'next_level' ? !isAdmin || (person.leadTeamIds ?? []).length === 0 : !person.isAdmin && (person.role === 'manager' || !person.teamId)}
-                  aria-label={person.role === 'next_level' ? `Remove ${person.displayName}` : person.isAdmin ? `Revoke admin access from ${person.displayName}` : person.role === 'manager' ? `Replace ${person.displayName} before removing them` : `Remove ${person.displayName} from ${person.teamName ?? 'team'}`}
-                  title={person.role === 'next_level' ? (person.leadTeamIds ?? []).length === 0 ? 'Assign at least one team before removing' : 'Remove next-level manager' : person.isAdmin ? 'Revoke admin access' : person.role === 'manager' ? 'Replace the team manager first' : person.teamId ? 'Remove from team' : 'No team membership to remove'}
-                  onClick={() => person.role === 'next_level' ? setRemovingNextLevel(person) : person.isAdmin ? setRevokingAdmin(person) : setRemoving(person)}
+                  disabled={removeDisabled}
+                  aria-label={adminRow ? `Revoke admin access from ${person.displayName}` : person.role === 'next_level' ? `Remove ${person.displayName}` : person.role === 'manager' ? `Replace ${person.displayName} before removing them` : `Remove ${person.displayName} from ${person.teamName ?? 'team'}`}
+                  title={removeTitle}
+                  onClick={() => adminRow ? setRevokingAdmin(person) : person.role === 'next_level' ? setRemovingNextLevel(person) : setRemoving(person)}
                 ><Trash size={16} aria-hidden /></Button>
               </div>
             </li>;
@@ -190,6 +213,7 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
           },
         )}
       />}
+      <AddUserDialog open={addingUser} teams={teams} members={members} isAdmin={isAdmin} onClose={() => setAddingUser(false)} />
 
       {revokingAdmin && <AdminToggleDialog person={revokingAdmin} isAdmin={false} onClose={() => setRevokingAdmin(null)} />}
 

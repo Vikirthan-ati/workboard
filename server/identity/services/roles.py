@@ -23,6 +23,7 @@ from standups.services.suggestions import move_person_suggestions
 def change_role(
     db: Session, actor: Person, person_id: uuid.UUID, to: str, reason: str | None,
     team_id: uuid.UUID | None = None, replacement_id: uuid.UUID | None = None,
+    team_ids: list[uuid.UUID] | None = None,
 ) -> None:
     reason_text = audit.clean_reason(reason, required=False)
     # An admin stepping down locks every active admin first, in id order, as set_admin does, so two admins cannot deadlock.
@@ -43,19 +44,34 @@ def change_role(
         _step_down_manager(db, team_in_play, person, to, replacement)
         if to == ROLE_NEXT_LEVEL:
             _start_leading(db, actor, person, team_in_play, reason_text)
+            for lead_team in _selected_lead_teams(db, team_id, team_ids):
+                if lead_team.id != team_in_play.id:
+                    _start_leading(db, actor, person, lead_team, reason_text)
     elif to == ROLE_MANAGER:
         team_in_play = get_team(db, person.team_id, lock=True) if now == ROLE_MEMBER else _take_a_team(db, team_id)
+        if now not in (ROLE_MEMBER, ROLE_MANAGER) and team_in_play.manager_id != replacement_id:
+            raise AppError(
+                "manager_replacement_confirmation_required",
+                "Confirm the current manager replacement before assigning this person as manager.",
+                409,
+            )
         _become_manager(db, team_in_play, person)
     elif to == ROLE_MEMBER:  # from no role yet
         team_in_play = _take_a_team(db, team_id)
         person.team_id = team_in_play.id
     elif to == ROLE_ADMIN:  # from next-level: an admin leads every team, so no lead rows are kept
         person.role, person.is_admin = ROLE_MEMBER, True
-    elif to == ROLE_NEXT_LEVEL:  # from admin
-        _require_another_admin(admins, person)
-        team_in_play = _take_a_team(db, team_id)
+    elif to == ROLE_NEXT_LEVEL:  # from admin or a person not assigned to a team role yet
+        if now == ROLE_ADMIN:
+            _require_another_admin(admins, person)
+        lead_teams = _selected_lead_teams(db, team_id, team_ids)
+        if not lead_teams:
+            raise AppError("team_required", "Choose at least one team for the next-level manager to lead.", 422)
+        team_in_play = lead_teams[0]
         person.role, person.is_admin = ROLE_NEXT_LEVEL, False
-        _start_leading(db, actor, person, team_in_play, reason_text)
+        person.team_id = None
+        for lead_team in lead_teams:
+            _start_leading(db, actor, person, lead_team, reason_text)
 
     if now == ROLE_NEXT_LEVEL:
         _end_leads(db, actor, person)
@@ -74,6 +90,14 @@ def _take_a_team(db: Session, team_id: uuid.UUID | None) -> Team:
     if team_id is None:
         raise AppError("team_required", "Choose the team they join.", 422)
     return get_team(db, team_id, lock=True)
+
+
+def _selected_lead_teams(
+    db: Session, team_id: uuid.UUID | None, team_ids: list[uuid.UUID] | None,
+) -> list[Team]:
+    """Resolve a next-level manager's selected teams in request order, accepting the legacy single-team field too."""
+    ids = list(dict.fromkeys(team_ids or ([team_id] if team_id else [])))
+    return [get_team(db, item, lock=True) for item in ids]
 
 
 # A person and a team point at each other (people.team_id, teams.manager_id), so a flush that writes both in one go

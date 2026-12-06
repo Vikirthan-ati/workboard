@@ -11,6 +11,8 @@ interface Props {
   placeholder: string;
   submitLabel: string;
   destructive?: boolean;
+  /** Extra form conditions (such as acknowledging a manager replacement) that must be met before submit. */
+  submitDisabled?: boolean;
   /** The reason may be left blank (adding a member). */
   reasonOptional?: boolean;
   busy: boolean;
@@ -23,7 +25,7 @@ interface Props {
 }
 
 /** Every team and membership change is audited, so every one asks for a reason first. */
-export function ReasonFormDialog({ open, title, description, placeholder, submitLabel, destructive, reasonOptional, busy, autoFocusReason = true, onSubmit, onClose, children }: Props) {
+export function ReasonFormDialog({ open, title, description, placeholder, submitLabel, destructive, submitDisabled, reasonOptional, busy, autoFocusReason = true, onSubmit, onClose, children }: Props) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   useEffect(() => { setReason(''); setError(''); }, [open]);
@@ -59,7 +61,7 @@ export function ReasonFormDialog({ open, title, description, placeholder, submit
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={busy || (!reasonOptional && !reason.trim())}>{submitLabel}</Button>
+            <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={busy || submitDisabled || (!reasonOptional && !reason.trim())}>{submitLabel}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

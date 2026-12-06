@@ -114,13 +114,13 @@ def change_role(
     next_level; next_level -> manager or admin; admin -> next_level.
 
     Who: an admin (any step), or a next-level manager (member <-> manager, on a team they lead); 403 `forbidden` otherwise.
-    Body: {role, reason?, team_id?, replacement_id?}. The reason is optional. `team_id` is needed when the person is on no
-    team and becomes member or manager; `replacement_id` (an active member of the team) when a manager steps down and
-    the team has other members.
+    Body: {role, reason?, team_id?, team_ids?, replacement_id?}. The reason is optional. `team_id` is needed when the person
+    is on no team and becomes member or manager; `team_ids` names the teams a new next-level manager will lead; `replacement_id`
+    (an active member of the team) when a manager steps down and the team has other members.
     Errors: 409 `role_unchanged`, `invalid_role_step` (not the next rung), `replacement_invalid`, `last_admin`,
     `person_inactive`; 422 `team_required`, `replacement_required`; 404 `person_not_found`, `team_not_found`.
     """
-    roles.change_role(db, actor, person_id, body.role, body.reason, body.team_id, body.replacement_id)
+    roles.change_role(db, actor, person_id, body.role, body.reason, body.team_id, body.replacement_id, body.team_ids)
     return get_person(db, person_id)
 
 
