@@ -23,6 +23,8 @@ def set_leads(db: Session, actor: Person, person_id: uuid.UUID, team_ids: list[u
     if person.role != ROLE_NEXT_LEVEL:
         raise AppError("not_next_level", "Only a next-level manager leads teams.", 409)
     wanted = set(team_ids)
+    if not wanted:
+        raise AppError("lead_required", "A next-level manager must lead at least one team.", 422)
     found = set(db.scalars(select(Team.id).where(Team.id.in_(wanted))))
     if found != wanted:
         raise AppError("team_not_found", "One of those teams does not exist.", 404)

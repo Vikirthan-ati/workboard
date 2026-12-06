@@ -26,7 +26,7 @@ import { ManageUsersPanel } from './ManageUsersPanel';
  * Member dropdown and an Admin tick on each person, a dustbin to remove them, and a second tab with the audit log.
  * Every change asks for a reason and is audited.
  */
-export function TeamsView() {
+export function ManageUsersView() {
   const { data: me } = useCurrentUser();
   const canManage = !!me?.isAdmin || !!me?.isNextLevel;
   const teams = useTeams(canManage);
@@ -66,7 +66,7 @@ export function TeamsView() {
 
   if (!me) return <PageLoading />;
   if (!canManage) {
-    return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Managers only">Manage is available to admins and next-level managers.</Alert></div>;
+    return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Admins only">Manage users is available to admins.</Alert></div>;
   }
 
   const failed = memberQueries.find((q) => q.isError);
@@ -83,7 +83,7 @@ export function TeamsView() {
     <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-5 px-6 py-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Manage</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Manage users</h1>
           <p className="mt-0.5 text-base text-ink-muted">
             {teams.data ? `${list.length} ${list.length === 1 ? 'team' : 'teams'}, ${people} ${people === 1 ? 'person' : 'people'}` : ''}
           </p>
@@ -164,3 +164,6 @@ export function TeamsView() {
     </div>
   );
 }
+
+/** Kept as an alias for the existing screen tests and feature consumers. */
+export const TeamsView = ManageUsersView;

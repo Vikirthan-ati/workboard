@@ -1,6 +1,6 @@
 # admin
 
-The Manage portal at `/admin` is available to admins and next-level managers. It keeps the existing team list and adds a Users tab with shared search and role filters, collapsible Admins / Next-level managers / Managers / Members groups, one-step role changes and lead-team selection. Admins also have an Audit log tab. User rows include a trash action: it revokes admin access, clears a next-level manager's leads, or removes a team member; a manager must be replaced before removal. Role and lead changes are audited. Admins and next-level managers can open the shared team-board picker from the avatar menu (`/boards`).
+Manage users is at `/admin/manageusers` for admins. It keeps the team list and Users tab with shared search and role filters, collapsible Admins / Next-level managers / Managers / Members groups, one-step role changes and lead-team selection. Admins also have an Audit log tab. User rows include a trash action: it revokes admin access, soft-removes a next-level manager, or removes a team member; a manager must be replaced before removal. Next-level managers must lead at least one team. Removing one ends their live team-lead assignments, keeps their role and task history, and makes open tasks need reassignment. The removal is audited. Admin boards are under `/admin/teamboards`; next-level managers use `/manager` and can select an authorized team.
 
 One team has one manager and a manager runs one team. A manager is replaced, never demoted on their own: the manager's row is fixed, and picking Manager on a member's row makes them the manager (the old one stays on the team as a member). The role ladder moves one step at a time. The last active admin cannot be revoked (the server refuses and its message shows in the dialog).
 
@@ -16,6 +16,7 @@ One team has one manager and a manager runs one team. A manager is replaced, nev
 | `PATCH /api/people/{id}/admin` | `setAdmin`, `AdminToggleDialog` in `PersonDialogs.tsx`, `AddAdminDialog.tsx` | Make or revoke admin |
 | `PATCH /api/people/{id}/role` | `changePersonRole`, `ManageUsersPanel.tsx` | Move one rung in the role ladder; can require a team or manager replacement |
 | `PUT /api/people/{id}/leads` | `setPersonLeads`, `ManageUsersPanel.tsx` | Set the next-level manager's led teams |
+| `DELETE /api/people/{id}?reason=` | `removeNextLevelManager`, `ManageUsersPanel.tsx` | Soft-remove a next-level manager and preserve task history |
 | `GET /api/people?limit=&offset=` | `getPeopleDirectory`, `ManageUsersPanel.tsx` | Read the full active directory for the Users tab |
 | `GET /api/people?admins=true` | `getAdmins`, `AdminsPanel.tsx` | Everyone with admin access |
 | `GET /api/people?q=` | `searchPeople`, `AddAdminDialog.tsx` | The "Add admin" picker |
@@ -27,7 +28,7 @@ Add person and the dustbin are the shared ones in `features/team` (`POST` and `D
 
 ```
 admin/
-├── TeamsView.tsx          The page: header, filters, grouped teams, audit tab, and which dialog is open
+├── TeamsView.tsx          ManageUsersView page: header, filters, grouped teams, audit tab, and which dialog is open
 ├── ManageUsersPanel.tsx   Searchable Users tab, role groups, role and lead changes, removal actions
 ├── AdminsPanel.tsx        The Admins tab
 ├── AddAdminDialog.tsx     Pick anyone in the directory and make them admin

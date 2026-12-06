@@ -98,6 +98,9 @@ def test_a_manager_becomes_next_level_and_leaves_the_team(db, world):
     asha = reload(db, world["asha"])
     assert (asha.role, asha.team_id) == ("next_level", None)
     assert team_of(db, world).manager_id == world["lena"].id
+    assert db.scalar(select(TeamLead.is_deleted).where(
+        TeamLead.person_id == asha.id, TeamLead.team_id == uuid.UUID(world["npi"]["id"])
+    )) is False
 
 
 def test_a_manager_of_a_team_with_nobody_else_can_step_up_and_leaves_the_post_empty(db, world):
@@ -109,6 +112,9 @@ def test_a_manager_of_a_team_with_nobody_else_can_step_up_and_leaves_the_post_em
     db.expire_all()
     assert db.get(Team, uuid.UUID(team["id"])).manager_id is None
     assert db.get(Person, solo.id).role == "next_level"
+    assert db.scalar(select(TeamLead.is_deleted).where(
+        TeamLead.person_id == solo.id, TeamLead.team_id == uuid.UUID(team["id"])
+    )) is False
 
 
 def test_next_level_becomes_manager_of_a_chosen_team_and_loses_their_lead_rows(db, world):
@@ -128,9 +134,23 @@ def test_next_level_becomes_admin_and_admin_goes_back_to_next_level(db, world):
     assert (nel.is_admin, nel.role, effective_role(nel)) == (True, "member", "admin")
     assert db.scalar(select(TeamLead.is_deleted).where(TeamLead.person_id == nel.id).execution_options(include_deleted=True)) is True
 
-    assert set_role(world, world["admin"], world["nel"], "next_level").status_code == 200
+    assert set_role(world, world["admin"], world["nel"], "next_level", team_id=world["npi"]["id"]).status_code == 200
     nel = reload(db, world["nel"])
     assert (nel.is_admin, nel.role) == (False, "next_level")
+    assert db.scalar(select(TeamLead.is_deleted).where(
+        TeamLead.person_id == nel.id, TeamLead.team_id == uuid.UUID(world["npi"]["id"])
+    )) is False
+
+
+def test_a_teamless_admin_must_choose_their_first_led_team(db, world):
+    boss = world["d"].person("Boss", admin=True)
+
+    missing = set_role(world, world["admin"], boss, "next_level")
+    assert (missing.status_code, code(missing)) == (422, "team_required")
+
+    res = set_role(world, world["admin"], boss, "next_level", team_id=world["npi"]["id"])
+    assert res.status_code == 200
+    assert res.json()["lead_team_ids"] == [world["npi"]["id"]]
 
 
 def test_the_last_admin_cannot_step_down(db, world):

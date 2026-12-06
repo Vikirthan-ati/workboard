@@ -24,6 +24,16 @@ const OAUTH_ERRORS: Record<string, string> = {
 };
 
 const GOOGLE_REDIRECT_TIMEOUT_MS = 10_000;
+const LOGIN_NEXT_KEY = 'wb_login_next';
+
+function safeNext(path: string | null): string | null {
+  if (!path || !path.startsWith('/') || path.startsWith('//')) return null;
+  try {
+    return new URL(path, window.location.origin).origin === window.location.origin ? path : null;
+  } catch {
+    return null;
+  }
+}
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -34,11 +44,24 @@ export function LoginPage() {
   const [formError, setFormError] = useState('');
   const [chooser, setChooser] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
+  const nextRef = useRef<string | null>(safeNext(params.get('next')));
+
+  if (nextRef.current) {
+    try { sessionStorage.setItem(LOGIN_NEXT_KEY, nextRef.current); } catch { /* session storage may be unavailable */ }
+  } else {
+    try { nextRef.current = safeNext(sessionStorage.getItem(LOGIN_NEXT_KEY)); } catch { /* session storage may be unavailable */ }
+  }
+
+  function destination() {
+    const target = nextRef.current;
+    try { sessionStorage.removeItem(LOGIN_NEXT_KEY); } catch { /* ignore */ }
+    return target ?? '/';
+  }
 
   /** Step 2 of the Google flow: the real callback brings a `code` back to /login. */
   function signInWithCode(code: string) {
     exchange.mutate(code, {
-      onSuccess: () => navigate('/', { replace: true }),
+      onSuccess: () => navigate(destination(), { replace: true }),
       onError: (e) => {
         setParams({}, { replace: true });
         setFormError(OAUTH_ERRORS[errorCode(e) ?? ''] ?? 'Google sign-in failed. Please try again.');
@@ -54,7 +77,7 @@ export function LoginPage() {
     if (handled.current) return;
     handled.current = true;
     if (getSession()) {
-      navigate('/', { replace: true });
+      navigate(destination(), { replace: true });
       return;
     }
     const code = params.get('code');
@@ -92,7 +115,7 @@ export function LoginPage() {
     setChooser(false);
     setFormError('');
     dev.mutate(accountEmail, {
-      onSuccess: () => navigate('/', { replace: true }),
+      onSuccess: () => navigate(destination(), { replace: true }),
       onError: (err) => setFormError(OAUTH_ERRORS[errorCode(err) ?? ''] ?? errorMessage(err, 'Sign in failed.')),
     });
   }

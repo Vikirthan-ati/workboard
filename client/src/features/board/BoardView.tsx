@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useEffect } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ChartBar, Eye, Plus, UploadSimple, UsersThree } from '@phosphor-icons/react';
 import { ErrorBoundary } from '../../app/components/ErrorBoundary';
 import { PageLoading } from '../../app/components/PageLoading';
@@ -38,23 +38,24 @@ const STAT_ITEMS = [
 ] as const;
 
 /**
- * One board per team. `/` is home for everyone and is always a Kanban board: the manager's own (no team: a plain
- * "no team yet" page; an admin who runs no team is sent on to `/boards`, the read-only board of any team).
- * `/boards` (`adminView`) is the admin's read-only look at any team.
+ * One board per team. Managers use `/manager/:team`; admins use `/admin/teamboards/:team` for other teams.
  */
 export function BoardView({ adminView = false }: { adminView?: boolean }) {
   const { data: me } = useCurrentUser();
+  const params = useParams();
   if (!me) return <p className="p-8 text-base text-ink-subtle">Loading your board…</p>;
   if (adminView) return (me.isAdmin || me.isNextLevel) ? <AdminBoards me={me} /> : <Navigate to="/" replace />;
-  // Home is always a Kanban board: a manager's own, or (an admin who runs no team) the admin's read-only board picker.
-  if (!me.team) return (me.isAdmin || me.isNextLevel) ? <Navigate to="/boards" replace /> : <NoTeamPage />;
-  return <BoardInner me={me} />;
+  if (me.isNextLevel || (me.isAdmin && (!!me.team || !!me.leadTeamIds?.length))) return <ManagerBoards me={me} />;
+  if (!me.team) return <NoTeamPage />;
+  if (params.team && params.team !== slugify(me.team.name)) return <Navigate to={`/manager/${slugify(me.team.name)}`} replace />;
+  const basePath = `/manager/${slugify(me.team.name)}`;
+  return <BoardInner me={me} teamId={me.team.id} routeTaskId={params.taskId ?? null} basePath={basePath} />;
 }
 
 /** Admin only: pick a team (the `?team=` URL param remembers it) and read its board. No actions. */
 function AdminBoards({ me }: { me: Me }) {
   const teams = useTeams(true);
-  const asked = useParams().team;
+  const { team: asked, taskId } = useParams();
   const [selection] = useSharedTeamSelection();
   useEffect(() => {
     if (!teams.data) return;
@@ -67,23 +68,46 @@ function AdminBoards({ me }: { me: Me }) {
   if (teams.isError) return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Could not load teams">{errorMessage(teams.error)}</Alert></div>;
   if (!teams.data) return <PageLoading label="Loading teams…" />;
   if (teams.data.length === 0) {
-    return <div className="mx-auto max-w-[720px] p-8"><EmptyState icon={UsersThree} title="No teams yet" description="Create a team in the Teams portal first." /></div>;
+    return <div className="mx-auto max-w-[720px] p-8"><EmptyState icon={UsersThree} title="No teams yet" description="Create a team in Manage users first." /></div>;
   }
   const team = teams.data.find((t) => slugify(t.name) === asked);
   if (!team) {
     // Their own team if they run one, else the first team.
     const pick = teams.data.find((t) => t.id === selection) ?? teams.data.find((t) => t.id === me.team?.id) ?? teams.data[0];
-    return <Navigate to={`/boards/${slugify(pick.name)}`} replace />;
+    return <Navigate to={`/admin/teamboards/${slugify(pick.name)}`} replace />;
   }
-  return <BoardInner me={me} teams={teams.data} teamId={team.id} />;
+  return <BoardInner me={me} teams={teams.data} teamId={team.id} routeTaskId={taskId ?? null} basePath={`/admin/teamboards/${slugify(team.name)}`} />;
+}
+
+/** Next-level managers and admins with team access choose a board from the teams they may manage. */
+function ManagerBoards({ me }: { me: Me }) {
+  const teams = useTeams(true);
+  const { team: asked, taskId } = useParams();
+  const navigate = useNavigate();
+  const available = (teams.data ?? []).filter((t) => !me.isAdmin || t.id === me.team?.id || me.leadTeamIds?.includes(t.id));
+  useEffect(() => {
+    if (!teams.data) return;
+    const requested = available.find((t) => slugify(t.name) === asked);
+    const own = available.find((t) => t.id === me.team?.id);
+    const selected = requested ?? own ?? available[0];
+    if (selected) setSharedTeamSelection(selected.id);
+    if (!asked && selected) navigate(`/manager/${slugify(selected.name)}`, { replace: true });
+  }, [asked, available, me.team?.id, navigate, teams.data]);
+  if (teams.isError) return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Could not load teams">{errorMessage(teams.error)}</Alert></div>;
+  if (!teams.data) return <PageLoading label="Loading teams…" />;
+  if (!available.length) return <NoTeamPage />;
+  const team = available.find((t) => slugify(t.name) === asked) ?? available.find((t) => t.id === me.team?.id) ?? available[0];
+  if (asked && !available.some((t) => slugify(t.name) === asked)) return <Navigate to={`/manager/${slugify(team.name)}`} replace />;
+  return <BoardInner me={me} teams={available} teamId={team.id} routeTaskId={taskId ?? null} basePath={`/manager/${slugify(team.name)}`} />;
 }
 
 /** "NPI (Asha Rao)": the team, then the manager who runs it. */
 const teamOption = (t: TeamRecord) => `${t.name} (${t.manager?.displayName ?? 'No manager'})`;
 
-function BoardInner({ me, teams, teamId }: { me: Me; teams?: TeamRecord[]; teamId?: string }) {
-  const p = useBoardParams(teamId);
+function BoardInner({ me, teams, teamId, routeTaskId, basePath }: { me: Me; teams?: TeamRecord[]; teamId: string; routeTaskId: string | null; basePath: string }) {
+  const p = useBoardParams(teamId, routeTaskId);
   const navigate = useNavigate();
+  const location = useLocation();
   const [sizes, setSizes] = useState<ColumnSizes>({});
   const board = useBoard(p.query, sizes);
   const move = useMoveTask();
@@ -94,6 +118,11 @@ function BoardInner({ me, teams, teamId }: { me: Me; teams?: TeamRecord[]; teamI
   const [reasonError, setReasonError] = useState<string | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+
+  function openTask(id: string | null) {
+    const query = id ? location.search : '';
+    navigate(id ? `${basePath}/${id}${query}` : basePath, { replace: !id });
+  }
 
   function runTransition(task: Task, tr: Transition) {
     if (tr.needsReason) {
@@ -165,9 +194,15 @@ function BoardInner({ me, teams, teamId }: { me: Me; teams?: TeamRecord[]; teamI
         <div className="flex flex-wrap items-center gap-2">
           {teams && (
             <div className="w-[300px]">
-              <Select value={board.data.team.id} onValueChange={(id) => { setSharedTeamSelection(id); navigate(`/boards/${slugify(teams.find((t) => t.id === id)?.name ?? '')}`); }}>
-                <SelectTrigger aria-label="Team" className="py-2"><SelectValue /></SelectTrigger>
-                <SelectContent>
+              <Select value={board.data.team.id} onValueChange={(id) => {
+                const next = teams.find((t) => t.id === id);
+                if (!next) return;
+                setSharedTeamSelection(id);
+                const prefix = basePath.startsWith('/admin/') ? '/admin/teamboards' : '/manager';
+                navigate(`${prefix}/${slugify(next.name)}`);
+              }}>
+              <SelectTrigger aria-label="Team" className="py-2"><SelectValue /></SelectTrigger>
+              <SelectContent>
                   {teams.map((t) => <SelectItem key={t.id} value={t.id}>{teamOption(t)}</SelectItem>)}
                 </SelectContent>
               </Select>
@@ -226,7 +261,7 @@ function BoardInner({ me, teams, teamId }: { me: Me; teams?: TeamRecord[]; teamI
         />
       </div>
 
-      <OrphanBanner tasks={board.data.orphans} onOpen={p.openTask} readOnly={readOnly} />
+      <OrphanBanner tasks={board.data.orphans} onOpen={openTask} readOnly={readOnly} />
 
       {board.isError && <p role="alert" className="text-base text-danger-ink">{errorMessage(board.error, 'Could not load the board.')}</p>}
 
@@ -236,7 +271,7 @@ function BoardInner({ me, teams, teamId }: { me: Me; teams?: TeamRecord[]; teamI
           columnTotals={board.data.columnTotals}
           sizes={sizes}
           onSizesChange={setSizes}
-          onOpen={p.openTask}
+          onOpen={openTask}
           onTransition={runTransition}
           onBlockedDrop={rejectDrop}
           readOnly={readOnly}
@@ -247,7 +282,7 @@ function BoardInner({ me, teams, teamId }: { me: Me; teams?: TeamRecord[]; teamI
         taskId={p.taskId}
         me={me}
         readOnly={readOnly}
-        onClose={() => p.openTask(null)}
+        onClose={() => openTask(null)}
         onEdit={(t) => setForm({ task: t })}
         onTransition={runTransition}
       />

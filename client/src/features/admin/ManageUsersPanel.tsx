@@ -10,8 +10,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import type { PersonRecord, TeamRecord, TeamRole } from '../../app/types/types';
 import { errorMessage } from '../../services/api';
 import { useToast } from '../../app/components/ui/toast';
-import { useChangePersonRole, usePeopleDirectory, useSetPersonLeads } from './hooks';
+import { useChangePersonRole, usePeopleDirectory, useRemoveNextLevelManager, useSetPersonLeads } from './hooks';
 import { RemoveMemberDialog } from '../team/RemoveMemberDialog';
+import { ReasonFormDialog } from '../team/ReasonFormDialog';
 import { AdminToggleDialog } from './PersonDialogs';
 import { PeopleFilters } from '../team/PeopleFilters';
 import type { RoleFilter } from '../team/memberFilter';
@@ -31,6 +32,7 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
   const peopleQuery = usePeopleDirectory();
   const changeRole = useChangePersonRole();
   const setLeads = useSetPersonLeads();
+  const removeNextLevel = useRemoveNextLevelManager();
   const { toast } = useToast();
   const [target, setTarget] = useState<PersonRecord | null>(null);
   const [role, setRole] = useState<TeamRole>('member');
@@ -41,7 +43,7 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
   const [selectedLeads, setSelectedLeads] = useState<string[]>([]);
   const [leadReason, setLeadReason] = useState('');
   const [removing, setRemoving] = useState<PersonRecord | null>(null);
-  const [clearingLeads, setClearingLeads] = useState<PersonRecord | null>(null);
+  const [removingNextLevel, setRemovingNextLevel] = useState<PersonRecord | null>(null);
   const [revokingAdmin, setRevokingAdmin] = useState<PersonRecord | null>(null);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
@@ -67,7 +69,9 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
   }
 
   const oldTeamMembers = target?.teamId ? members.filter((p) => p.teamId === target.teamId && p.id !== target.id && p.role === 'member' && p.active) : [];
-  const needsTeam = !!target && !target.teamId && (role === 'member' || role === 'manager');
+  const needsTeam = !!target && !target.teamId && (
+    role === 'member' || role === 'manager' || (role === 'next_level' && target.role === 'admin')
+  );
   const needsReplacement = target?.role === 'manager' && oldTeamMembers.length > 0;
   const roleBusy = changeRole.isPending;
 
@@ -97,14 +101,6 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
     if (!leadTarget) return;
     setLeads.mutate({ personId: leadTarget.id, teamIds: selectedLeads, reason: leadReason.trim() || undefined }, {
       onSuccess: () => { toast(`Teams updated for ${leadTarget.displayName}.`, 'success'); setLeadTarget(null); },
-      onError: (error) => toast(errorMessage(error), 'warning'),
-    });
-  }
-
-  function clearLeads() {
-    if (!clearingLeads) return;
-    setLeads.mutate({ personId: clearingLeads.id, teamIds: [] }, {
-      onSuccess: () => { toast(`Removed ${clearingLeads.displayName} from all led teams.`, 'success'); setClearingLeads(null); },
       onError: (error) => toast(errorMessage(error), 'warning'),
     });
   }
@@ -142,10 +138,10 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
                 <Button
                   variant="ghost"
                   size="icon"
-                  disabled={!person.isAdmin && (person.role === 'manager' || (person.role === 'next_level' && (person.leadTeamIds ?? []).length === 0) || !person.teamId)}
-                  aria-label={person.isAdmin ? `Revoke admin access from ${person.displayName}` : person.role === 'next_level' ? `Remove ${person.displayName} from all led teams` : person.role === 'manager' ? `Replace ${person.displayName} before removing them` : `Remove ${person.displayName} from ${person.teamName ?? 'team'}`}
-                  title={person.isAdmin ? 'Revoke admin access' : person.role === 'next_level' ? 'Remove all team leads' : person.role === 'manager' ? 'Replace the team manager first' : person.teamId ? 'Remove from team' : 'No team membership to remove'}
-                  onClick={() => person.isAdmin ? setRevokingAdmin(person) : person.role === 'next_level' ? setClearingLeads(person) : setRemoving(person)}
+                  disabled={person.role === 'next_level' ? !isAdmin || (person.leadTeamIds ?? []).length === 0 : !person.isAdmin && (person.role === 'manager' || !person.teamId)}
+                  aria-label={person.role === 'next_level' ? `Remove ${person.displayName}` : person.isAdmin ? `Revoke admin access from ${person.displayName}` : person.role === 'manager' ? `Replace ${person.displayName} before removing them` : `Remove ${person.displayName} from ${person.teamName ?? 'team'}`}
+                  title={person.role === 'next_level' ? (person.leadTeamIds ?? []).length === 0 ? 'Assign at least one team before removing' : 'Remove next-level manager' : person.isAdmin ? 'Revoke admin access' : person.role === 'manager' ? 'Replace the team manager first' : person.teamId ? 'Remove from team' : 'No team membership to remove'}
+                  onClick={() => person.role === 'next_level' ? setRemovingNextLevel(person) : person.isAdmin ? setRevokingAdmin(person) : setRemoving(person)}
                 ><Trash size={16} aria-hidden /></Button>
               </div>
             </li>;
@@ -177,12 +173,23 @@ export function ManageUsersPanel({ teams, members, isAdmin, leadTeamIds = [] }: 
         </DialogContent>
       </Dialog>
 
-      <Dialog open={!!clearingLeads} onOpenChange={(open) => !open && setClearingLeads(null)}>
-        <DialogContent>
-          <DialogHeader><div><DialogTitle>Remove {clearingLeads?.displayName} from all led teams?</DialogTitle><DialogDescription>This clears their team lead assignments and is recorded in the audit log. The directory person is kept.</DialogDescription></div></DialogHeader>
-          <DialogFooter><Button variant="ghost" onClick={() => setClearingLeads(null)}>Cancel</Button><Button variant="destructive" disabled={setLeads.isPending} onClick={clearLeads}>Remove team leads</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {removingNextLevel && <ReasonFormDialog
+        open
+        title={`Remove ${removingNextLevel.displayName}?`}
+        description="Their active team-lead assignments will end. Their role and task history stay intact; open tasks will appear in Needs reassignment."
+        placeholder="Why is this person being removed?"
+        submitLabel="Remove next-level manager"
+        destructive
+        busy={removeNextLevel.isPending}
+        onClose={() => setRemovingNextLevel(null)}
+        onSubmit={(reason, fail) => removeNextLevel.mutate(
+          { personId: removingNextLevel.id, reason },
+          {
+            onSuccess: () => { toast(`${removingNextLevel.displayName} removed.`, 'success'); setRemovingNextLevel(null); },
+            onError: (error) => fail(errorMessage(error)),
+          },
+        )}
+      />}
 
       {revokingAdmin && <AdminToggleDialog person={revokingAdmin} isAdmin={false} onClose={() => setRevokingAdmin(null)} />}
 

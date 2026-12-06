@@ -51,6 +51,7 @@ services:
       # Slack announcements and DM cards the API sends (docs/SLACK_SETUP.md). Empty means off. Only the bot token: the
       # app token belongs to the `slack` service below.
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
+      WORKBOARD_URL: ${WORKBOARD_URL:-http://localhost:5173}
     volumes:
       # A copy of the standup app's database, read only (sqlite:////opt/standup-snapshot/standup.db). A copy because the
       # live file is in WAL mode, which a read only mount cannot open; `make prod-standup-snapshot` keeps it fresh. The

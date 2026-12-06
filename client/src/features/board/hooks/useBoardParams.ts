@@ -7,27 +7,30 @@ interface View {
   attention: boolean;
   personId: string | null;
   filters: BoardFilter[];
-  taskId: string | null;
   search: string;
 }
 
-const EMPTY: View = { attention: false, personId: null, filters: [], taskId: null, search: '' };
+const EMPTY: View = { attention: false, personId: null, filters: [], search: '' };
 
 function load(key: string): View {
   try {
-    const v = { ...EMPTY, ...JSON.parse(sessionStorage.getItem(key) ?? '{}') };
-    return { ...v, filters: v.filters.filter((f: BoardFilter) => FILTERS.includes(f)) };
+    const v = JSON.parse(sessionStorage.getItem(key) ?? '{}') as Partial<View>;
+    return {
+      attention: typeof v.attention === 'boolean' ? v.attention : EMPTY.attention,
+      personId: typeof v.personId === 'string' ? v.personId : EMPTY.personId,
+      filters: Array.isArray(v.filters) ? v.filters.filter((f: BoardFilter) => FILTERS.includes(f)) : EMPTY.filters,
+      search: typeof v.search === 'string' ? v.search : EMPTY.search,
+    };
   } catch {
     return EMPTY;
   }
 }
 
 /**
- * The URL is only the page (`/`, `/boards/npi`): no ids, no filters. The view ("Needs attention", person, filters, search, open
- * task) is kept per team in sessionStorage, so a refresh or a trip to another page brings it back; it ends with the tab.
+ * Team, filters and search stay in sessionStorage per team. The open task is carried by the route so a link can open it.
  * Nothing here grants access: the server checks every request.
  */
-export function useBoardParams(teamId: string | null = null) {
+export function useBoardParams(teamId: string | null = null, routeTaskId: string | null = null) {
   const key = `wb_board:${teamId ?? 'own'}`;
   const [stored, setStored] = useState(() => ({ key, view: load(key) }));
   // Switch to that team's saved filters synchronously with the team id, so a task sheet from the previous board
@@ -48,7 +51,7 @@ export function useBoardParams(teamId: string | null = null) {
 
   const patch = (changes: Partial<View>) => setStored((s) => ({ key, view: { ...(s.key === key ? s.view : view), ...changes } }));
 
-  // Admins pick a team (the `/boards/<team-name>` path, resolved by the caller); for a manager the server always answers with their own.
+  // The route resolves team slugs to ids; the server still checks which teams the caller may access.
   const query: BoardQuery = useMemo(
     () => ({ teamId, attention: view.attention, personId: view.personId, filters: view.filters, search: view.search }),
     [teamId, view.attention, view.personId, view.filters, view.search],
@@ -56,12 +59,11 @@ export function useBoardParams(teamId: string | null = null) {
 
   return {
     query,
-    taskId: view.taskId,
+    taskId: routeTaskId,
     setAttention: (attention: boolean) => patch({ attention }),
     setPerson: (personId: string | null) => patch({ personId }),
     setSearch: (search: string) => patch({ search }),
     toggleFilter: (f: BoardFilter) => patch({ filters: view.filters.includes(f) ? view.filters.filter((x) => x !== f) : [...view.filters, f] }),
     clearFilters: () => patch({ filters: [], attention: false }), // "Needs attention" is one of the filters
-    openTask: (taskId: string | null) => patch({ taskId }),
   };
 }

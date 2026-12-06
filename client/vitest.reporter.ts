@@ -26,10 +26,16 @@ export default class ProgressReporter implements Reporter {
 
     const percent = this.total ? `[${String(Math.min(100, Math.floor((this.done / this.total) * 100))).padStart(3)}%]` : '';
     const tag = COLOR ? `${COLOR[state]}${state}${COLOR.reset}` : state;
-    // Right-aligned like `pytest -v`: the percentage ends at the terminal's last column (80 when piped).
-    const left = `${name} ${tag}`;
-    const gap = Math.max(1, (process.stdout.columns || 80) - (name.length + 1 + state.length) - percent.length);
-    console.log(percent ? `${left}${' '.repeat(gap)}${percent}` : left);
+    // Keep every test name intact. Wrap long names, then fill the final line with underscores so the
+    // colored status and percentage land at the terminal's right edge.
+    const width = process.stdout.columns || 80;
+    const suffix = percent ? `${state} ${percent}` : state;
+    const nameWidth = Math.max(8, width - suffix.length - 4);
+    const chunks = name.match(new RegExp(`.{1,${nameWidth}}`, 'g')) ?? [name];
+    for (const chunk of chunks.slice(0, -1)) console.log(chunk);
+    const last = chunks[chunks.length - 1];
+    const divider = '_'.repeat(Math.max(1, width - last.length - suffix.length));
+    console.log(`${last}${divider}${tag}${percent ? ` ${percent}` : ''}`);
   }
 
   onTestRunEnd(modules: ReadonlyArray<TestModule>, unhandledErrors: ReadonlyArray<unknown>) {

@@ -17,6 +17,7 @@ export function describeAudit(e: AuditEntry): string {
     case 'team.delete': return `Deleted ${team}`;
     case 'member.add': return `Added ${person} to ${team}`;
     case 'member.remove': return `Removed ${person} from ${team}`;
+    case 'person.remove': return `Removed ${person} from Workboard`;
     case 'admin.grant': return `Made ${person} an admin`;
     case 'admin.revoke': return `Revoked admin from ${person}`;
     case 'directory.sync': {

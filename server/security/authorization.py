@@ -10,8 +10,8 @@ def is_admin(person: Person) -> bool:
 
 
 def can_login(person: Person) -> bool:
-    """Only active managers, next-level managers and admins sign in. Everyone else in the directory is an assignee."""
-    return person.active and (person.is_admin or person.role in (ROLE_MANAGER, ROLE_NEXT_LEVEL))
+    """Only active, non-deleted managers, next-level managers and admins sign in."""
+    return not person.is_deleted and person.active and (person.is_admin or person.role in (ROLE_MANAGER, ROLE_NEXT_LEVEL))
 
 
 def require_admin(actor: Person) -> None:

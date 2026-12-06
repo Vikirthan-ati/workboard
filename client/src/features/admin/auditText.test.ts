@@ -13,6 +13,7 @@ describe('describeAudit', () => {
     ['team.delete', 'Deleted NPI'],
     ['member.add', 'Added Ravi to NPI'],
     ['member.remove', 'Removed Ravi from NPI'],
+    ['person.remove', 'Removed Ravi from Workboard'],
     ['admin.grant', 'Made Ravi an admin'],
     ['admin.revoke', 'Revoked admin from Ravi'],
     ['auth.login', 'Signed in'],

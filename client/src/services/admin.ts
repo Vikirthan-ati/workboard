@@ -53,6 +53,11 @@ export async function setPersonLeads(p: { personId: string; teamIds: string[]; r
   return mapPerson(data);
 }
 
+/** Soft-remove a next-level manager; the reason is required by the server and written to the audit log. */
+export async function removeNextLevelManager(p: { personId: string; reason: string }): Promise<void> {
+  await apiClient.delete(`/people/${p.personId}`, { params: { reason: p.reason } });
+}
+
 /** One page of the access audit log, newest first (admins only). */
 export async function getAudit(p: { limit: number; offset: number }): Promise<Page<AuditEntry>> {
   const { data } = await apiClient.get<WirePage<WireAudit>>('/audit-log', { params: p });

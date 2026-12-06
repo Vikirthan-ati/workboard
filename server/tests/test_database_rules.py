@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 
-from models import AccessAuditLog, Person, Task, TaskActivity, Team, TeamLead
+from models import AccessAuditLog, Notification, Person, SlackNotificationDm, Task, TaskActivity, Team, TeamLead
 
 _counter = itertools.count(1)
 
@@ -84,6 +84,83 @@ def test_a_team_lead_row_is_unique_per_person_and_team(db):
     db.commit()
 
     refused(db, "team_leads_pkey", TeamLead(person_id=lead.id, team_id=team.id))
+
+
+def test_a_recipient_gets_at_most_one_notification_per_activity(db):
+    task, person = make_task(db)
+    activity = TaskActivity(task_id=task.id, actor_id=person.id, kind="comment", source="slack", note="Reply")
+    db.add(activity)
+    db.commit()
+
+    db.add(Notification(recipient_id=person.id, task_id=task.id, activity_id=activity.id, kind="reply"))
+    db.commit()
+    refused(db, "uq_notifications_recipient_activity", Notification(
+        recipient_id=person.id, task_id=task.id, activity_id=activity.id, kind="reply"
+    ))
+
+
+def test_notifications_require_a_supported_kind_and_existing_rows(db):
+    task, person = make_task(db)
+    activity = TaskActivity(task_id=task.id, actor_id=person.id, kind="comment", source="slack", note="Reply")
+    db.add(activity)
+    db.commit()
+
+    refused(db, "ck_notifications_kind", Notification(
+        recipient_id=person.id, task_id=task.id, activity_id=activity.id, kind="reassignment"
+    ))
+    ghost = "00000000-0000-0000-0000-000000000000"
+    refused(db, "notifications_recipient_id_fkey", Notification(
+        recipient_id=ghost, task_id=task.id, activity_id=activity.id, kind="reply"
+    ))
+
+
+def test_notifications_have_database_id_and_created_at_defaults(db):
+    task, person = make_task(db)
+    activity = TaskActivity(task_id=task.id, actor_id=person.id, kind="comment", source="slack", note="Reply")
+    db.add(activity)
+    db.commit()
+
+    row = db.execute(text(
+        "INSERT INTO notifications (recipient_id, task_id, activity_id, kind) "
+        "VALUES (:person, :task, :activity, 'reply') RETURNING id, created_at, read_at"
+    ), {"person": person.id, "task": task.id, "activity": activity.id}).one()
+    assert row.id is not None and row.created_at is not None and row.read_at is None
+    db.rollback()
+
+
+def test_notifications_allow_status_updates_and_reject_other_kinds(db):
+    task, person = make_task(db)
+    activity = TaskActivity(task_id=task.id, actor_id=person.id, kind="status", old_value="todo", new_value="review")
+    db.add(activity)
+    db.commit()
+    db.add(Notification(recipient_id=person.id, task_id=task.id, activity_id=activity.id, kind="status"))
+    db.commit()
+
+    activity2 = TaskActivity(task_id=task.id, actor_id=person.id, kind="status", old_value="todo", new_value="blocked")
+    db.add(activity2)
+    db.commit()
+    refused(db, "ck_notifications_kind", Notification(recipient_id=person.id, task_id=task.id, activity_id=activity2.id, kind="comment"))
+
+
+def test_slack_notification_delivery_is_unique_and_has_a_valid_state(db):
+    task, person = make_task(db)
+    activity = TaskActivity(task_id=task.id, actor_id=person.id, kind="comment", source="slack", note="Reply")
+    db.add(activity)
+    db.commit()
+    notification = Notification(recipient_id=person.id, task_id=task.id, activity_id=activity.id, kind="reply")
+    db.add(notification)
+    db.commit()
+
+    db.add(SlackNotificationDm(notification_id=notification.id))
+    db.commit()
+    refused(db, "slack_notification_dms_notification_id_key", SlackNotificationDm(notification_id=notification.id))
+    activity2 = TaskActivity(task_id=task.id, actor_id=person.id, kind="comment", source="slack", note="Another reply")
+    db.add(activity2)
+    db.commit()
+    notification2 = Notification(recipient_id=person.id, task_id=task.id, activity_id=activity2.id, kind="reply")
+    db.add(notification2)
+    db.commit()
+    refused(db, "ck_slack_notification_dms_status", SlackNotificationDm(notification_id=notification2.id, status="queued"))
 
 
 @pytest.mark.parametrize("table", ["teams", "tasks", "task_suggestions", "team_leads"])

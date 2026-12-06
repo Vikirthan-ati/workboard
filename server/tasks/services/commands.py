@@ -5,6 +5,7 @@ the caller. Who may do what lives in security.authorization. Mirrors client/src/
 """
 import uuid
 from datetime import date, datetime, time, timezone
+from urllib.parse import urlparse
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,8 +14,9 @@ from core.exceptions import AppError
 from identity import states as identity_states
 from identity.services import audit
 from identity.services.lookup import get_person, get_team
-from models import Person, SlackOutbox, Task, Team
+from models import Person, SlackOutbox, Task, TaskActivity, TaskActivityAttachment, Team
 from models.soft_delete import mark_deleted, mark_restored
+from notifications.services.commands import notify_reply, notify_status
 from security import authorization
 from slack.services import dm, outbox
 from standups.services.task_links import reassign_approved_suggestion
@@ -263,7 +265,12 @@ def move_task(
             note_text = f"{note_text}\n(Completed on {completed_on.isoformat()})"
     if move.kind == "send_back":
         task.returned_count += 1
-    activity.record(db, actor, task, "status", field=states.FIELD_STATUS, old=old_status, new=to, note=note_text or None)
+    activity_id = uuid.uuid4()
+    activity.record(db, actor, task, "status", entry_id=activity_id, field=states.FIELD_STATUS, old=old_status, new=to, note=note_text or None)
+    db.flush()
+    status_activity = db.get(TaskActivity, activity_id)
+    if status_activity is not None:
+        notify_status(db, task, status_activity)
     db.commit()
 
 
@@ -285,12 +292,18 @@ def move_task_as_assignee(
     old_status = task.status
     task.status = to
     task.closed_at = None
-    activity.record(db, actor, task, "status", field=states.FIELD_STATUS, old=old_status, new=to, note=note_text or None, source=source)
+    activity_id = uuid.uuid4()
+    activity.record(db, actor, task, "status", entry_id=activity_id, field=states.FIELD_STATUS, old=old_status, new=to, note=note_text or None, source=source)
+    db.flush()
+    status_activity = db.get(TaskActivity, activity_id)
+    if status_activity is not None:
+        notify_status(db, task, status_activity)
     db.commit()
 
 
 def add_comment_as_assignee(
-    db: Session, actor: Person, task_id: uuid.UUID, entry_id: uuid.UUID, body: str, source: str = "slack"
+    db: Session, actor: Person, task_id: uuid.UUID, entry_id: uuid.UUID, body: str, source: str = "slack",
+    attachments: list[dict] | None = None,
 ) -> None:
     """The person a task is assigned to comments on it (the Comment button in their Slack DM). It goes on the timeline
     under their own name, marked with where it came from, until the task is Done."""
@@ -300,12 +313,33 @@ def add_comment_as_assignee(
     if not authorization.can_assignee_comment(actor, task):
         raise AppError("task_done", "A finished task takes no comments.", 409)
     text = body.strip()
-    if not text:
+    attachments = [item for item in (attachments or []) if
+                   str(item.get("id") or "").startswith("F") and str(item.get("id") or "").isalnum()]
+    if not text and not attachments:
         raise AppError("comment_required", "Write a comment first.", 422)
     if len(text) > states.MAX_COMMENT_LENGTH:
         raise AppError("comment_too_long", f"A comment can be at most {states.MAX_COMMENT_LENGTH} characters.", 422)
     activity.record(db, actor, task, "comment", entry_id=entry_id, note=text, source=source)
+    for item in attachments:
+        file_id = str(item.get("id") or "")
+        name = str(item.get("title") or item.get("name") or "Shared file").strip()[:500]
+        mimetype = str(item.get("mimetype") or "application/octet-stream")[:200]
+        permalink = item.get("permalink")
+        if not file_id.startswith("F") or not file_id.isalnum() or not name:
+            continue
+        if permalink:
+            parsed = urlparse(str(permalink))
+            if parsed.scheme != "https" or not (parsed.hostname or "").endswith(".slack.com"):
+                permalink = None
+        db.add(TaskActivityAttachment(
+            activity_id=entry_id, slack_file_id=file_id, name=name, mimetype=mimetype, permalink=permalink,
+        ))
     task.updated_at = datetime.now(timezone.utc)
+    if source == "slack":
+        db.flush()  # notify_reply needs the activity row, and both rows commit together below
+        reply_activity = db.get(TaskActivity, entry_id)
+        if reply_activity is not None:
+            notify_reply(db, task, reply_activity)
     db.commit()
 
 

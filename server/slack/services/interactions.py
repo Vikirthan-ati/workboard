@@ -6,13 +6,15 @@ import logging
 import uuid
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from core.exceptions import AppError
 from database.config import SessionLocal
-from models import Person, Task
+from models import Person, SlackDm, Task
+from notifications.services import commands as notification_commands
 from security.authorization import assignee_transitions_for, can_assignee_comment
 from slack import blocks
-from slack.services import dm, home
+from slack.services import dm, home, notification_dm
 from tasks.services import commands
 
 logger = logging.getLogger(__name__)
@@ -42,9 +44,32 @@ def move(slack_user_id: str, task_id: str, to: str, reason: str | None) -> str |
             home.publish(slack_user_id)
             return err.message
         person_id = person.id
+        team_id = db.scalar(select(Task.team_id).where(Task.id == task_uuid))
     dm.refresh_card(task_uuid)
     dm.post_move(task_uuid, person_id, to, reason)  # their own reason (Blocked, or back to To Do), kept in the thread
     home.publish(slack_user_id)  # and the Home tab, if the move was made there
+    if team_id is not None:
+        notification_dm.send_pending(team_id)
+    return None
+
+
+def mark_notification_read(slack_user_id: str, notification_id: str) -> str | None:
+    """Mark one Home-tab update read in the database, then redraw from committed state."""
+    try:
+        notification_uuid = uuid.UUID(notification_id)
+    except ValueError:
+        return "That update could not be found."
+    with SessionLocal() as db:
+        person = _person(db, slack_user_id)
+        if person is None:
+            return NOT_FOUND
+        try:
+            notification_commands.mark_read(db, person, notification_uuid)
+        except AppError as err:
+            db.rollback()
+            return err.message
+    notification_dm.refresh_read_notification(notification_uuid)
+    home.publish(slack_user_id)
     return None
 
 
@@ -76,7 +101,87 @@ def comment(slack_user_id: str, task_id: str, text: str) -> str | None:
             db.rollback()
             return err.message
         name, said = person.name, text.strip()
+        team_id = db.scalar(select(Task.team_id).where(Task.id == task_uuid))
     dm.post_comment(task_uuid, name, "you", said)
+    if team_id is not None:
+        notification_dm.send_pending(team_id)
+    return None
+
+
+def start_reply_thread(slack_user_id: str, channel: str, task_id: str) -> str | None:
+    """Create the task thread for its current assignee; subsequent replies arrive as message.im events."""
+    try:
+        task_uuid = uuid.UUID(task_id)
+    except ValueError:
+        return "That task could not be found."
+    with SessionLocal() as db:
+        person = _person(db, slack_user_id)
+        if person is None:
+            return NOT_FOUND
+        row = db.scalar(select(SlackDm).where(
+            SlackDm.task_id == task_uuid,
+            SlackDm.person_id == person.id,
+            SlackDm.dm_channel == channel,
+            SlackDm.status == "sent",
+            SlackDm.replaced_at.is_(None),
+        ))
+        task = db.get(Task, task_uuid)
+        if row is None or task is None or task.is_deleted or task.assignee_id != person.id:
+            return "This task card is no longer available."
+        if not can_assignee_comment(person, task):
+            return "Replies are closed on Done tasks."
+        person_id = person.id
+    # Older task cards exposed a Comment button. Refresh that card into the current layout;
+    # the native Slack thread composer is where replies are written.
+    dm.refresh_card(task_uuid)
+    return None
+
+
+def thread_reply(
+    slack_user_id: str, channel: str, thread_ts: str, message_ts: str, text: str | None,
+    files: list[dict] | None = None,
+) -> str | None:
+    """Save a current assignee's text or Slack file references on that task thread. Never echo it back to Slack."""
+    body = (text or "").strip()
+    files = [file for file in (files or []) if isinstance(file, dict) and str(file.get("id") or "").startswith("F")]
+    if not body and not files:
+        return None
+    if len(body) > 1000:
+        return "Replies can be at most 1000 characters."
+    team_id = None
+    try:
+        message_id = uuid.uuid5(uuid.NAMESPACE_URL, f"slack-task-reply:{channel}:{message_ts}")
+        with SessionLocal() as db:
+            person = _person(db, slack_user_id)
+            if person is None or person.is_deleted:
+                return None
+            row = db.scalar(select(SlackDm).where(
+                SlackDm.dm_channel == channel,
+                SlackDm.message_ts == thread_ts,
+                SlackDm.person_id == person.id,
+                SlackDm.status == "sent",
+                SlackDm.replaced_at.is_(None),
+            ))
+            task = db.get(Task, row.task_id) if row is not None else None
+            if task is None or task.is_deleted or task.assignee_id != person.id:
+                return None  # ordinary DMs, stale cards and other people's tasks are not Work Board replies
+            try:
+                commands.add_comment_as_assignee(
+                    db, person, task.id, message_id, body, source="slack", attachments=files,
+                )
+            except AppError as err:
+                db.rollback()
+                return err.message
+            except IntegrityError:
+                # Slack may retry an Events API delivery. The Slack message timestamp gives it a stable activity id.
+                db.rollback()
+                return None
+            team_id = task.team_id
+    except Exception:  # noqa: BLE001
+        logger.exception("Saving a Slack task-thread reply failed")
+        return "The reply could not be saved. Please try again."
+    if team_id is not None:
+        notification_dm.send_pending(team_id)
     return None
 
 
@@ -94,24 +199,6 @@ def comment_view(slack_user_id: str, task_id: str) -> tuple[dict | None, str | N
         if not can_assignee_comment(person, task):
             return None, "You cannot comment on this task any more."
         return blocks.comment_modal(task), None
-
-
-def details_view(slack_user_id: str, task_id: str) -> tuple[dict | None, str | None]:
-    """The Details popup of a task on the Home tab: (view, None), or (None, why it cannot be opened). Only the task's own
-    assignee sees it: the thread holds the manager's reasons and comments."""
-    try:
-        task_uuid = uuid.UUID(task_id)
-    except ValueError:
-        return None, "That task could not be found."
-    with SessionLocal() as db:
-        person = _person(db, slack_user_id)
-        task = db.get(Task, task_uuid)
-        if person is None:
-            return None, NOT_FOUND
-        if task is None or task.assignee_id != person.id:
-            return None, "That task could not be found."
-        thread, _ = dm.thread_entries(db, task, limit=blocks.THREAD_MAX_ENTRIES, you=person.id)  # the newest few, oldest first
-        return blocks.task_detail_modal(task, thread, can_assignee_comment(person, task)), None
 
 
 def reason_view(slack_user_id: str, task_id: str, to: str) -> tuple[dict | None, str | None]:

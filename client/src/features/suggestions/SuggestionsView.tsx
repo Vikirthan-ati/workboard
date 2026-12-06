@@ -41,7 +41,7 @@ export function SuggestionsView() {
   if (!teamId) {
     if (canPickTeam && teams.isError) return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Could not load teams">{errorMessage(teams.error)}</Alert></div>;
     if (canPickTeam && !teams.data) return <PageLoading label="Loading teams…" />;
-    return <div className="mx-auto max-w-[720px] p-8"><EmptyState icon={ListChecks} title={canPickTeam ? 'No teams yet' : 'No team yet'} description={canPickTeam ? 'Create a team in Manage first.' : 'You do not run a team yet.'} /></div>;
+    return <div className="mx-auto max-w-[720px] p-8"><EmptyState icon={ListChecks} title={canPickTeam ? 'No teams yet' : 'No team yet'} description={canPickTeam ? 'Create a team in Manage users first.' : 'You do not run a team yet.'} /></div>;
   }
   return <SuggestionsPage me={me} teamId={teamId} canAct={canPickTeam || teamId === ownTeamId} teams={canPickTeam ? teams.data : undefined} onTeam={(id) => setSharedTeamSelection(id)} />;
 }

@@ -15,7 +15,7 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 
 from core.config import get_settings
 from slack import blocks
-from slack.services import home, interactions
+from slack.services import dm, home, interactions
 
 
 def build_app(bot_token: str, verify: bool = True) -> App:
@@ -62,23 +62,75 @@ def build_app(bot_token: str, verify: bool = True) -> App:
         chosen = body["actions"][0]["selected_option"]["value"]
         home.publish(body["user"]["id"], status=None if chosen == blocks.HOME_ALL else chosen)
 
-    @app.action(blocks.HOME_DETAILS_ACTION)
-    def on_home_details(ack, body, client):
-        """The Details button on a Home tab row: a read-only popup with the task and its thread."""
+    @app.action(blocks.HOME_UPDATES_ACTION)
+    def on_home_updates(ack, body):
         ack()
-        view, problem = interactions.details_view(body["user"]["id"], body["actions"][0]["value"])
-        if problem:
-            return tell(client, body["user"]["id"], None, problem)
-        client.views_open(trigger_id=body["trigger_id"], view=view)
+        home.publish(body["user"]["id"], updates=True)
 
-    @app.action(blocks.COMMENT_ACTION)
-    def on_comment(ack, body, client):
+    @app.action(blocks.HOME_TASKS_ACTION)
+    def on_home_tasks(ack, body):
+        ack()
+        home.publish(body["user"]["id"], updates=False)
+
+    @app.action(blocks.HOME_MARK_UPDATE_READ_ACTION)
+    def on_home_mark_update_read(ack, body, client):
+        ack()
+        if problem := interactions.mark_notification_read(body["user"]["id"], body["actions"][0]["value"]):
+            tell(client, body["user"]["id"], None, problem)
+
+    @app.action(blocks.NOTIFICATION_MARK_READ_ACTION)
+    def on_notification_mark_read(ack, body, client):
+        ack()
+        if problem := interactions.mark_notification_read(body["user"]["id"], body["actions"][0]["value"]):
+            tell(client, body["user"]["id"], None, problem)
+
+    @app.action(blocks.REPLY_ACTION)
+    def on_reply(ack, body, client):
         ack()
         user, channel = body["user"]["id"], (body.get("channel") or {}).get("id")
-        view, problem = interactions.comment_view(user, body["actions"][0]["value"])
+        problem = interactions.start_reply_thread(user, channel, body["actions"][0]["value"])
         if problem:
             return tell(client, user, channel, problem)
+
+    @app.action(blocks.COMMENT_ACTION)
+    def on_legacy_comment(ack, body, client):
+        """Old task cards start a thread; Home-tab Comment buttons keep their existing form."""
+        ack()
+        user = body["user"]["id"]
+        channel = (body.get("channel") or {}).get("id")
+        if channel:
+            if problem := interactions.start_reply_thread(user, channel, body["actions"][0]["value"]):
+                tell(client, user, channel, problem)
+            return
+        view, problem = interactions.comment_view(user, body["actions"][0]["value"])
+        if problem:
+            return tell(client, user, None, problem)
         client.views_open(trigger_id=body["trigger_id"], view=view)
+
+    @app.event("message")
+    def on_message(body, logger, client):
+        """Accept text and files only in a live task thread; tell users that standalone bot DMs are not task comments."""
+        event = body.get("event") or {}
+        if (
+            event.get("channel_type") != "im"
+            or event.get("subtype") not in (None, "file_share")
+            or event.get("bot_id")
+            or not event.get("user")
+            or not event.get("ts")
+        ):
+            return
+        if not event.get("thread_ts"):
+            client.chat_postMessage(
+                channel=event["channel"],
+                text="Please reply inside a task thread. Messages sent directly to Work Board are not added to tasks.",
+            )
+            return
+        problem = interactions.thread_reply(
+            event["user"], event["channel"], event["thread_ts"], event["ts"], event.get("text"), event.get("files"),
+        )
+        if problem:
+            dm.post_thread_notice(event["channel"], event["thread_ts"], problem)
+            logger.warning("A reply in task thread %s was not accepted: %s", event["thread_ts"], problem)
 
     @app.view("wb_comment_submit")
     def on_comment_submit(ack, body, client, view):

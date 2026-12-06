@@ -50,6 +50,7 @@ export const TaskCard = forwardRef<HTMLDivElement, Props>(function TaskCard({ ta
       <p className={cn('line-clamp-2 min-w-0 text-base font-medium text-ink', done && 'line-through decoration-ink-subtle')}>
         <span className="mr-1.5 text-sm font-semibold tabular-nums text-ink-subtle no-underline">#{task.number}</span>
         {task.title}
+        {task.unreadUpdates && <><span className="ml-2 inline-block size-2 rounded-full bg-brand align-middle" aria-hidden="true" /><span className="sr-only">Unread update</span></>}
       </p>
 
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">

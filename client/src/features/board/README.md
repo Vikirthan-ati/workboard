@@ -1,10 +1,12 @@
 # board
 
-The selected team's board: five columns (To Do, In Progress, Blocked, Review, Done), task detail with comments and an append-only timeline, create / edit, reasons for Blocked / send back / reopen / move back, remarks to close, and a team report. Managers see their own team. Admins and next-level managers can select one authorized team board at a time; there is no aggregate all-team board. `/` (the logo) is the home page for every role.
+The selected team's board: five columns (To Do, In Progress, Blocked, Review, Done), task detail with comments and an append-only timeline, create / edit, reasons for Blocked / send back / reopen / move back, remarks to close, and a team report. Managers see their own team. Admins and next-level managers can select one authorized team board at a time; there is no aggregate all-team board. `/` routes to the person's role area.
 
-The board opens on **all tasks**; "Needs attention" (with its count) is the first option in the Filters menu, with "Needs my review" and the other filters, and narrows the cards; there is no separate tick beside the search box and no "Needs review" link in the header. The tick, person, filters and open task are not in the URL: `hooks/useBoardParams.ts` keeps them per team in `sessionStorage`, so a refresh or a visit to another page restores them (until the tab closes).
+The board opens on **all tasks**; "Needs attention" (with its count) is the first option in the Filters menu, with "Needs my review" and the other filters, and narrows the cards; there is no separate tick beside the search box and no "Needs review" link in the header. The tick, person, filters and search stay per team in `sessionStorage` through `hooks/useBoardParams.ts`. An open task is in the route so links can open it.
 
-**Multi-team board access** (`/boards/<team-name>`, `BoardView adminView`): admins and next-level managers get a team dropdown and see one selected team's board at a time. Their task actions follow the API's `actions`; create, import, report and filtering stay scoped to the selected team. The all-team aggregate view was removed. The team choice is shared with Suggestions.
+Task cards show a per-person unread update dot from `unread_updates`. Opening the Comments tab marks that person's unread notifications for the task as read; see `features/notifications/README.md`.
+
+**Multi-team board access** (`/manager/:team` for leads, `/admin/teamboards/:team` for admins): a person with several authorized teams gets a team dropdown and sees one selected team's board at a time. Task panel routes add `/:taskId`. Task actions follow the API's `actions`; create, import, report and filtering stay scoped to the selected team. The all-team aggregate view was removed. The team choice is shared with Suggestions.
 
 **How a card moves:** by dragging. The detail sheet has one status button, Resume, on a blocked task. A Done task cannot be edited (the sheet says so); reopen it first. A due date cannot be in the past (the picker greys those days out and the server refuses them). In the person filter the signed-in manager appears as "Name (You)".
 

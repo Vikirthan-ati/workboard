@@ -69,8 +69,12 @@ describe('panel boundary (My team)', () => {
   it('a failing people list shows "The team list could not be shown" and the page heading stays', () => {
     quiet();
     h.me = me;
-    render(<TeamView />);
-    expect(screen.getByRole('heading', { name: 'Alpha team' })).toBeInTheDocument();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TeamView />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('heading', { name: 'Manage users' })).toBeInTheDocument();
     expect(screen.getByText('The team list could not be shown. Reloading usually fixes it.')).toBeInTheDocument();
     vi.restoreAllMocks();
   });

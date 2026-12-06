@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from database.config import get_db
 from identity import schemas
 from identity.states import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
-from identity.services import admin_access, audit, directory, directory_sync, leads, roles
+from identity.services import admin_access, audit, directory, directory_sync, leads, person_removal, roles
 from identity.services.lookup import get_person
 from models import Person
 from security import rate_limit
@@ -141,6 +141,23 @@ def set_leads(
     """
     leads.set_leads(db, actor, person_id, body.team_ids, body.reason)
     return get_person(db, person_id)
+
+
+@router.delete("/people/{person_id}", status_code=204)
+def remove_next_level_manager(
+    person_id: uuid.UUID,
+    reason: str = Query(..., min_length=1, max_length=500),
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Soft-remove a next-level manager, preserving their role and historical task names.
+
+    Who: admins only (403 `forbidden`).
+    Query: `reason` is required and recorded in the audit log.
+    Errors: 409 `not_next_level`, `person_removed`, or `last_admin`; 404 `person_not_found`.
+    Open tasks assigned to the person remain in place and show in Needs reassignment.
+    """
+    person_removal.remove_next_level_manager(db, actor, person_id, reason)
 
 
 @router.get("/audit-log", response_model=schemas.Page[schemas.AuditEntryResponse])

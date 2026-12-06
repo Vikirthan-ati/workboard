@@ -64,10 +64,10 @@ beforeEach(() => {
 });
 
 describe('TeamsView', () => {
-  it('shows "Managers only" to a non-manager or next-level manager', () => {
+  it('shows "Admins only" to a non-admin', () => {
     h.me = { user: { id: 'u2' }, isAdmin: false };
     render(<TeamsView />);
-    expect(screen.getByText('Managers only')).toBeInTheDocument();
+    expect(screen.getByText('Admins only')).toBeInTheDocument();
     expect(screen.queryByText('Create team')).not.toBeInTheDocument();
   });
 
@@ -145,7 +145,7 @@ describe('TeamsView', () => {
     render(<TeamsView />);
     await userEvent.click(screen.getByRole('tab', { name: 'Audit log' }));
     expect(screen.getByText('The audit log could not be shown. Reloading usually fixes it.')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Manage' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Manage users' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Teams' }));
     expect(screen.getByRole('region', { name: 'Alpha' })).toBeInTheDocument();
     vi.restoreAllMocks();

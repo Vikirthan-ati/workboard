@@ -3,8 +3,8 @@
 The status control is a dropdown of the statuses the assignee may move the task to, taken from the same rule the server
 enforces (`security.authorization.assignee_transitions_for`), so the card never offers something the server would refuse.
 They can move between To Do, In Progress, Blocked and In Review, backwards included, and never to Done: the manager decides
-that. Once the task is Done the card is locked (no dropdown, no Comment) and shows the reviewer's last remarks. A Comment
-button is there until then.
+that. Once the task is Done the card is locked (no dropdown, no Reply) and shows the reviewer's last remarks. A Reply button
+opens a form; submitting posts the reply from the bot in the task's Slack thread and saves it to the task timeline.
 
 Slack does not let an app colour its own controls, so the app's colour is the bar down the card's left side, by priority like
 the board's cards.
@@ -16,21 +16,25 @@ from models import Person, Task
 from security.authorization import ASSIGNEE_REASON_STATUSES, ASSIGNEE_STATUSES, assignee_transitions_for, can_assignee_comment
 from slack import messages
 from slack.messages import escape
+from slack.messages import person_ref
 from tasks.rules import is_due_soon, is_overdue
 
 SITE_TZ = ZoneInfo("Asia/Kolkata")
 STATUS_LABEL = {"todo": "To Do", "in_progress": "In Progress", "blocked": "Blocked", "review": "Review", "done": "Done"}
 STATUS_ACTION = "wb_status"  # the dropdown's action_id; the chosen option's value is "<task id>|<status>"
-COMMENT_ACTION = "wb_comment"
+REPLY_ACTION = "wb_reply"
+COMMENT_ACTION = "wb_comment"  # Home-tab modal and old task cards still use this action id.
 # The card's bar by priority, the board's own tokens (client/src/styles/globals.css): danger, warning and brand.
 PRIORITY_COLOR = {"high": "#cf3f3f", "medium": "#a75c09", "low": "#3cbfad"}
 HOME_STAGE_ACTION = "wb_home_stage"  # the Home tab's Stage dropdown; its value is the stage, or HOME_ALL
 HOME_ALL = "__all__"
 HOME_ORDER = ("blocked", "in_progress", "review", "todo")  # open statuses, what needs the person most first
 HOME_STATUS_FILTER_ACTION = "wb_home_show"  # the Home tab's Show dropdown; its value is a status, or HOME_ALL
-HOME_DETAILS_ACTION = "wb_home_details"  # the row's Details button; its value is the task id
+HOME_UPDATES_ACTION = "wb_home_updates"
+HOME_TASKS_ACTION = "wb_home_tasks"
+HOME_MARK_UPDATE_READ_ACTION = "wb_home_update_read"
+NOTIFICATION_MARK_READ_ACTION = "wb_notification_read"
 HOME_MAX_TASKS = 20  # a Home tab holds at most 100 blocks and a task is three of them (row, controls, divider)
-THREAD_MAX_ENTRIES = 15  # the newest timeline entries the Details popup shows
 # Slack cannot colour text on a Home tab, so colour is carried by emoji: a dot for the task's priority (the board's red,
 # amber and green) and a square for each status group.
 PRIORITY_DOT = {"high": ":red_circle:", "medium": ":large_yellow_circle:", "low": ":large_green_circle:"}
@@ -102,8 +106,8 @@ def card(
         "type": "context",
         "elements": [{"type": "mrkdwn", "text": f"Assigned by: {assigned_by}"}],
     })
-    if controls := _controls(task, assignee):
-        blocks.append({"type": "actions", "block_id": f"wb_actions_{task.id}", "elements": controls})
+    if assignee_transitions_for(assignee, task):
+        blocks.append({"type": "actions", "block_id": f"wb_card_actions_{task.id}", "elements": [_status_select(task)]})
     if task.status == "review":
         blocks.append(_note("Waiting for your manager to review it. You can still move it back."))
     elif task.status == "done":
@@ -114,11 +118,76 @@ def card(
     return f"{task_code(task)} {task.title} ({status})", blocks
 
 
-def reassigned_card(task: Task, new_assignee: str) -> tuple[str, list[dict]]:
+def reply_notification(
+    task: Task, replier: Person, reply: str, task_url: str, notification_id: str, *, read: bool = False,
+) -> tuple[str, list[dict]]:
+    """A compact reply DM with task link and a recipient-scoped mark-read action."""
+    snippet = reply.strip()
+    if len(snippet) > 200:
+        snippet = snippet[:199].rstrip() + "…"
+    who = person_ref(replier.name, replier.slack_user_id)
+    fallback = f"{task_code(task)}: {replier.name} sent a reply"
+    actions = [{
+        "type": "button", "text": {"type": "plain_text", "text": "Open task"}, "url": task_url,
+        "style": "primary",
+    }]
+    if not read:
+        actions.append({
+            "type": "button", "text": {"type": "plain_text", "text": "Mark as read"},
+            "action_id": NOTIFICATION_MARK_READ_ACTION, "value": notification_id,
+        })
+    content = [
+        {"type": "section", "text": {"type": "mrkdwn", "text": f"*{task_code(task)}*\n{who} sent a reply: {escape(snippet or 'Media')}"}},
+        {"type": "actions", "elements": actions},
+    ]
+    return fallback, content
+
+
+def status_notification(task: Task, team_name: str, actor: Person, old: str | None, new: str | None, note: str | None, task_url: str) -> tuple[str, list[dict]]:
+    """A manager-facing DM for a task status change."""
+    old_label = STATUS_LABEL.get(old or "", old or "Unknown")
+    new_label = STATUS_LABEL.get(new or "", new or "Unknown")
+    transition = f"{old_label} → {new_label}"
+    who = person_ref(actor.name, actor.slack_user_id)
+    fallback = f"{task_code(task)}: status changed from {old_label} to {new_label}"
+    body = f"*{task_code(task)}* · {escape(task.title)}\n{who} changed status: *{escape(transition)}*"
+    if note and note.strip():
+        note_text = note.strip()
+        body += f"\n> {escape(note_text[:199].rstrip() + ('…' if len(note_text) > 200 else ''))}"
+    content = [
+        {"type": "section", "text": {"type": "mrkdwn", "text": body}},
+        {"type": "context", "elements": [{"type": "mrkdwn", "text": f"Team: {escape(team_name)}"}]},
+        {"type": "actions", "elements": [{
+            "type": "button", "text": {"type": "plain_text", "text": "Open task"}, "url": task_url,
+            "style": "primary",
+        }]},
+    ]
+    return fallback, content
+
+
+def reply_prompt(task: Task) -> tuple[str, list[dict]]:
+    """A bot-authored first thread reply that invites the assignee to reply in Slack."""
+    text = f"Reply in this thread to update Task #{task.number} in the Work Board."
+    return text, [{"type": "section", "text": {"type": "mrkdwn", "text": escape(text)}}]
+
+
+def reassigned_card(task: Task, new_assignee: str, old_assignee: str | None = None) -> tuple[str, list[dict]]:
     """The old assignee's card once the task is someone else's: the title, who has it now, and no controls."""
     section = {"type": "section", "text": {"type": "mrkdwn", "text": f"*{task_code(task)}*  {escape(task.title)}"}}
-    note = _note(f"Reassigned to {escape(new_assignee)}. It is no longer yours, so there is nothing to do here.")
+    note_text = (
+        f"Changed the assignee: {escape(old_assignee)} → {escape(new_assignee)}. "
+        "This DM stays here as task history; it is no longer assigned to you."
+        if old_assignee else f"Reassigned to {escape(new_assignee)}. It is no longer yours, so there is nothing to do here."
+    )
+    note = _note(note_text)
     return f"{task_code(task)} {task.title} (reassigned to {new_assignee})", [section, note]
+
+
+def reassignment_notice(task: Task, old_assignee: str, new_assignee: str) -> tuple[str, list[dict]]:
+    """A final thread entry for the former assignee; their DM is kept as history."""
+    text = f"Changed the assignee: {old_assignee} → {new_assignee}"
+    body = f"*{task_code(task)}* · {escape(text)}\nThis DM and thread stay here as task history."
+    return text, [{"type": "section", "text": {"type": "mrkdwn", "text": body}}]
 
 
 def handover(by: str, history: list[tuple], hidden: int = 0) -> tuple[str, list[dict]]:
@@ -135,13 +204,14 @@ def handover(by: str, history: list[tuple], hidden: int = 0) -> tuple[str, list[
     return f"{by} reassigned this task to you", blocks
 
 
-def _controls(task: Task, assignee: Person) -> list[dict]:
-    """What the assignee may do to the task: the status dropdown and the Comment button, each only while the server allows it."""
+def _controls(task: Task, assignee: Person, *, comment_label: str = "Comment") -> list[dict]:
+    """What the person may do: status dropdown and a comment or reply button, only while the server allows it."""
     controls: list[dict] = []
     if assignee_transitions_for(assignee, task):
         controls.append(_status_select(task))
     if can_assignee_comment(assignee, task):
-        controls.append({"type": "button", "action_id": COMMENT_ACTION, "text": {"type": "plain_text", "text": "Comment"}, "value": str(task.id)})
+        action_id = REPLY_ACTION if comment_label == "Reply" else COMMENT_ACTION
+        controls.append({"type": "button", "action_id": action_id, "text": {"type": "plain_text", "text": comment_label}, "value": str(task.id)})
     return controls
 
 
@@ -212,13 +282,13 @@ def reason_modal(task: Task, to: str) -> dict:
 
 
 def comment_modal(task: Task) -> dict:
-    """The form the Comment button opens. The comment goes on the task and into this card's thread."""
+    """The Reply form. On submit the reply is saved on the task and posted by the bot in its thread."""
     return {
         "type": "modal",
         "callback_id": "wb_comment_submit",
         "private_metadata": str(task.id),
-        "title": {"type": "plain_text", "text": "Add a comment"},
-        "submit": {"type": "plain_text", "text": "Post comment"},
+        "title": {"type": "plain_text", "text": "Reply to task"},
+        "submit": {"type": "plain_text", "text": "Send reply"},
         "close": {"type": "plain_text", "text": "Cancel"},
         "blocks": [
             {
@@ -233,8 +303,8 @@ def comment_modal(task: Task) -> dict:
 
 # ---- the Home tab: the person's open tasks, with the same controls as the DM card ----
 
-def _details_button(task: Task) -> dict:
-    return {"type": "button", "action_id": HOME_DETAILS_ACTION, "text": {"type": "plain_text", "text": "Details"}, "value": str(task.id)}
+def _details_button(url: str) -> dict:
+    return {"type": "button", "text": {"type": "plain_text", "text": "Go to thread"}, "url": url}
 
 
 def _overdue_by(task: Task, today: date) -> str:
@@ -290,7 +360,42 @@ def _show_select(open_tasks: list[Task], done_count: int, chosen: str | None) ->
     return {"type": "static_select", "action_id": HOME_STATUS_FILTER_ACTION, "options": options, "initial_option": initial}
 
 
-def home_view(person: Person, tasks: list[Task], today: date, stage: str | None = None, status: str | None = None) -> dict:
+def _updates_button(count: int) -> dict:
+    label = f"Updates ({count})" if count else "Updates"
+    return {"type": "button", "action_id": HOME_UPDATES_ACTION, "text": {"type": "plain_text", "text": label}, "value": "open"}
+
+
+def home_updates_view(person: Person, updates: list, workboard_url: str) -> dict:
+    first_name = (person.name or "there").split()[0]
+    blocks: list[dict] = [
+        {"type": "header", "text": {"type": "plain_text", "text": f"Updates for {first_name}"[:150]}},
+        {"type": "actions", "elements": [{"type": "button", "action_id": HOME_TASKS_ACTION, "text": {"type": "plain_text", "text": "Back to tasks"}, "value": "tasks"}]},
+    ]
+    if not updates:
+        blocks.append(_note("You're all caught up."))
+        return {"type": "home", "blocks": blocks}
+    for item in updates[:HOME_MAX_TASKS]:
+        if item.kind == "reply":
+            detail = f"*{escape(item.actor_name)}* replied: {escape(item.summary)}"
+        else:
+            detail = f"*{escape(item.actor_name)}* changed status: *{escape(item.summary)}*"
+        task_url = f"{workboard_url.rstrip('/')}/tasks/{item.task_id}?tab=comments&n={item.id}"
+        blocks += [
+            {"type": "section", "text": {"type": "mrkdwn", "text": f"*Task #{item.task_number} · {escape(item.title)}*\n{escape(item.team)} · {detail}"}},
+            {"type": "actions", "elements": [
+                {"type": "button", "text": {"type": "plain_text", "text": "Open task"}, "url": task_url, "style": "primary"},
+                {"type": "button", "action_id": HOME_MARK_UPDATE_READ_ACTION, "text": {"type": "plain_text", "text": "Mark as read"}, "value": str(item.id)},
+            ]},
+        ]
+    if len(updates) > HOME_MAX_TASKS:
+        blocks.append(_note(f"Showing the latest {HOME_MAX_TASKS} of {len(updates)} unread updates."))
+    return {"type": "home", "blocks": blocks}
+
+
+def home_view(
+    person: Person, tasks: list[Task], today: date, stage: str | None = None, status: str | None = None,
+    updates_count: int = 0, *, reply_urls: dict[str, str] | None = None,
+) -> dict:
     """The Home tab of the bot for `person`: their open tasks grouped by status (blocked first), each with its status dropdown
     and Comment button, then the most recently completed tasks (HOME_MAX_DONE), read-only. A Show dropdown (one status, or
     Done) and a Stage dropdown narrow the list. At most HOME_MAX_TASKS open tasks are shown."""
@@ -313,7 +418,10 @@ def home_view(person: Person, tasks: list[Task], today: date, stage: str | None 
     if anything:
         legend = "  ".join(f"{dot} {name}" for name, dot in (("High", PRIORITY_DOT["high"]), ("Medium", PRIORITY_DOT["medium"]), ("Low", PRIORITY_DOT["low"])))
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"Priority  {legend}"}]})
-        filters = [_show_select(open_tasks, len(done_tasks), status)] + ([_stage_select(stages, stage)] if stages else [])
+    filters = [_show_select(open_tasks, len(done_tasks), status)] + ([_stage_select(stages, stage)] if stages else [])
+    if person.role in ("manager", "next_level"):
+        filters.append(_updates_button(updates_count))
+    if anything or person.role in ("manager", "next_level"):
         blocks.append({"type": "actions", "block_id": "wb_home_filter", "elements": filters})
     if not shown and not shown_done:
         if anything:
@@ -331,7 +439,10 @@ def home_view(person: Person, tasks: list[Task], today: date, stage: str | None 
             if index:
                 blocks.append({"type": "divider"})  # between the tasks of a group; the next group brings its own divider
             blocks.append(_home_row(task, today))
-            blocks.append({"type": "actions", "block_id": f"wb_home_{task.id}", "elements": [*_controls(task, person), _details_button(task)]})
+            actions = [_status_select(task)] if assignee_transitions_for(person, task) else []
+            if url := (reply_urls or {}).get(str(task.id)):
+                actions.append(_details_button(url))
+            blocks.append({"type": "actions", "block_id": f"wb_home_{task.id}", "elements": actions})
             count += 1
     if count < len(shown):
         blocks.append(_note(f"Showing the first {count} of {len(shown)} tasks. Finish or move some to see the rest."))
@@ -366,48 +477,6 @@ def _thread_entry(
         what = f"Changed {escape((field or 'a field').lower())}: {escape(old or 'none')} → {escape(new or 'none')}"
     quote = "\n".join(f"> {escape(line)}" for line in (note or "").strip().splitlines())
     return "\n".join(f"> {line}" if not line.startswith("> ") else line for part in (head, what, quote) if part for line in part.splitlines())
-
-
-def task_detail_modal(task: Task, thread: list[tuple], can_comment: bool = False) -> dict:
-    """The popup the Details button opens: the task's fields, then its thread, oldest first. `thread` holds
-    (who, role, kind, field, old, new, note, source, when) for the newest THREAD_MAX_ENTRIES timeline entries. When the person may
-    still comment, a comment box ends it and its Comment button saves it through the same handler as the Comment form."""
-    status = STATUS_LABEL.get(task.status, task.status)
-    lines = [f"*{task_code(task)}*  {escape(task.title)}"]
-    if task.description.strip():
-        lines.append(escape(task.description.strip())[:2500])
-    blocks: list[dict] = [{"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(lines)}}]
-    if tags := [f"`{escape(label)}`" for label in (task.project, task.stage) if label]:
-        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "  ".join(tags)}]})
-    blocks.append({
-        "type": "section",
-        "fields": [
-            {"type": "mrkdwn", "text": f"*Priority*\n{PRIORITY_DOT.get(task.priority, '')} {task.priority.capitalize()}"},
-            {"type": "mrkdwn", "text": f"*Status*\n{status}"},
-            {"type": "mrkdwn", "text": f"*Created*\n`{_created(task)}`"},
-            {"type": "mrkdwn", "text": f"*Due*\n`{_due(task.due_at)}`"},
-        ],
-    })
-    blocks += [{"type": "divider"}, {"type": "section", "text": {"type": "mrkdwn", "text": "*Thread*"}}]
-    if not thread:
-        blocks.append(_note("Nothing yet."))
-    for entry in thread:
-        blocks += [{"type": "section", "text": {"type": "mrkdwn", "text": _thread_entry(*entry)[:2900]}}, {"type": "divider"}]
-    view = {
-        "type": "modal",
-        "title": {"type": "plain_text", "text": task_code(task)[:24]},
-        "close": {"type": "plain_text", "text": "Close"},
-        "blocks": blocks,
-    }
-    if can_comment:
-        blocks.append({
-            "type": "input",
-            "block_id": "comment",  # the ids the Comment form's handler reads
-            "label": {"type": "plain_text", "text": "Comment"},
-            "element": {"type": "plain_text_input", "action_id": "text", "multiline": True, "max_length": 1000},
-        })
-        view |= {"callback_id": "wb_comment_submit", "private_metadata": str(task.id), "submit": {"type": "plain_text", "text": "Comment"}}
-    return view
 
 
 def home_unknown_view() -> dict:

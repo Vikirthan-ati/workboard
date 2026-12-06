@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   people: [] as PersonRecord[],
   changeRole: vi.fn(),
   setLeads: vi.fn(),
+  removeNextLevel: vi.fn(),
   toast: vi.fn(),
 }));
 
@@ -15,6 +16,7 @@ vi.mock('./hooks', () => ({
   usePeopleDirectory: () => ({ data: h.people, isError: false }),
   useChangePersonRole: () => ({ mutate: h.changeRole, isPending: false }),
   useSetPersonLeads: () => ({ mutate: h.setLeads, isPending: false }),
+  useRemoveNextLevelManager: () => ({ mutate: h.removeNextLevel, isPending: false }),
 }));
 vi.mock('../../app/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 vi.mock('../team/RemoveMemberDialog', () => ({ RemoveMemberDialog: () => null }));
@@ -29,6 +31,7 @@ describe('ManageUsersPanel', () => {
     ];
     h.changeRole.mockReset();
     h.setLeads.mockReset();
+    h.removeNextLevel.mockReset();
     h.toast.mockReset();
   });
 
@@ -49,5 +52,29 @@ describe('ManageUsersPanel', () => {
     expect(screen.getByText('Ravi Member')).toBeInTheDocument();
     expect(screen.queryByText('Meera Manager')).not.toBeInTheDocument();
     expect(screen.queryByText('Nel Lead')).not.toBeInTheDocument();
+  });
+
+  it('lets an admin soft-remove a next-level manager and requires an audit reason', () => {
+    render(<ManageUsersPanel teams={[team()]} members={h.people} isAdmin />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Nel Lead' }));
+    expect(screen.getByRole('heading', { name: 'Remove Nel Lead?' })).toBeInTheDocument();
+
+    const reason = screen.getByLabelText(/Reason/);
+    fireEvent.change(reason, { target: { value: 'No longer leading teams' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove next-level manager' }));
+
+    expect(h.removeNextLevel).toHaveBeenCalledWith(
+      { personId: 'p2', reason: 'No longer leading teams' },
+      expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
+    );
+  });
+
+  it('does not allow removing a next-level manager who leads no teams', () => {
+    h.people = [person({ id: 'p2', displayName: 'Nel Lead', role: 'next_level', teamId: null, teamName: null, leadTeamIds: [] })];
+    render(<ManageUsersPanel teams={[team()]} members={h.people} isAdmin />);
+
+    expect(screen.getByRole('button', { name: 'Remove Nel Lead' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove Nel Lead' })).toHaveAttribute('title', 'Assign at least one team before removing');
   });
 });

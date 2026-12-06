@@ -14,6 +14,12 @@ describe('TaskCard', () => {
     expect(screen.getByRole('button', { name: /^Task 33, Wire harness/ })).toBeInTheDocument();
   });
 
+  it('marks a task with unread updates for this person', () => {
+    render(<TaskCard task={task({ unreadUpdates: true })} />);
+
+    expect(screen.getByText('Unread update')).toBeInTheDocument();
+  });
+
   it('shows who is giving support, only when someone is', () => {
     const { rerender } = render(<TaskCard task={task()} />);
     expect(screen.queryByText(/Support:/)).not.toBeInTheDocument();

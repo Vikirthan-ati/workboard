@@ -10,10 +10,9 @@ Run it with `make slack-dev`; in production it is the `slack` service in `docker
 
 | Where | What | Built in |
 | --- | --- | --- |
-| DM, Messages tab | One card per task: title, description, `Priority`, `Created`, `Due`, `Status`, a status dropdown and a Comment button (only the moves and comments the server allows). The card's side bar is the priority colour. | `blocks.card` |
-| DM thread under the card | Every comment and every status move, with who did it, their role (`you`, `manager`, `admin`) and the reason or remarks. **The side bar tells the two sides apart: teal for the manager or an admin, grey for the assignee's own.** | `blocks.comment_line`, `blocks.move_line`, `blocks.comment_color` |
-| Home tab | The person's open tasks grouped by status (blocked first), each row with priority dot, task number, title, project and stage tags, due date (or "Overdue by N days") and **the date and time it was created**; a Show (status) and a Stage filter; a status dropdown, Comment and Details button per task. | `blocks.home_view`, `services/home.py` |
-| Details popup | The task's fields and its timeline. A popup cannot draw a coloured bar, so each entry is a Slack quote (a line down its side) with name, role, time and, for Slack-made entries, "from Slack". | `blocks.task_detail_modal` |
+| DM, Messages tab | One card per task: title, description, `Priority`, `Created`, `Due`, and `Status`, with the priority-colour side bar and a status dropdown while the task is open. | `blocks.card` |
+| DM thread under the card | The assignee replies with Slack's native thread composer; those replies are saved to the Work Board timeline under the assignee's name. Comments and status moves made on the board are posted by the bot in the same thread. **The side bar tells the two sides apart: teal for the manager or an admin, grey for the assignee's own.** | `services/interactions.py`, `services/dm.py` |
+| Home tab | The person's open tasks grouped by status (blocked first) and defaulting to To Do. Rows have a status dropdown and a Go to thread link. Managers and next-level managers also have an Updates button beside the filters for their unread replies and status changes, with Open task and Mark as read actions. | `blocks.home_view`, `blocks.home_updates_view`, `services/home.py` |
 | Team channel | "Added tasks" (bulk upload) or "Tasks from Standup" (standup batches): one `@mention - N tasks` line per person, and the PDF `Task-<dd-Mon-yyyy>.pdf` with the details. A single task created on the board posts nothing here; the assignee's DM is always sent. | `services/announce.py`, `pdf.py`, `messages.py` |
 
 Slack's own labels: the `review` status reads "Review" in Slack only.
@@ -24,11 +23,13 @@ Each is a Slack event turned into one call; there is no logic in `listener.py`.
 
 | Slack event | Handler | Result |
 | --- | --- | --- |
-| Status dropdown on a card or Home row | `on_status` | Moves straight away, or opens the reason form for Blocked and back to To Do |
+| Status dropdown in a task thread or Home row | `on_status` | Moves straight away, or opens the reason form for Blocked and back to To Do |
 | Reason form submitted / closed | `on_reason`, `on_reason_closed` | Move with the reason / card reset to the task's real status |
-| Comment button, form submitted | `on_comment`, `on_comment_submit` | Comment saved on the task, marked "from Slack" |
+| Comment on an old task card | `on_legacy_comment` | Redraws the old card without controls and creates or refreshes the thread status panel |
+| Assignee thread reply (`message.im`) | `on_message` | Saves the text as a task comment only when the sender is the current assignee and the thread belongs to their live task card; duplicate Slack events are ignored |
 | Details button | `on_home_details` | Opens the popup |
 | Show and Stage dropdowns | `on_home_show`, `on_home_stage` | Home tab redrawn with that filter (kept in memory per person) |
+| Updates, Back to tasks, Mark as read | `on_home_updates`, `on_home_tasks`, `on_home_mark_update_read` | Shows the caller's unread manager updates; Mark as read commits to the database before the Home tab redraws |
 | `app_home_opened` | `on_home_opened` | Home tab drawn |
 
 ## Commands and queries (command-query separation)
@@ -46,7 +47,8 @@ Commands change something and return nothing, or a problem message to show to th
 | `dm.close_replaced` | `dm.py` | Redraws the card of the assignee the task just left: its title, "Reassigned to <name>", no buttons. Only the newest replaced card, so an earlier one keeps naming the person it went to. |
 | `announce.flush_team` | `announce.py` | After the board request is answered: sends the channel announcement with the PDF, then the queued DM cards. A failed row is marked and can be retried. |
 | `dm.send_pending` | `dm.py` | Opens each assignee's DM, posts the card, stores its `ts` so the thread can be found. |
-| `dm.refresh_card` | `dm.py` | Redraws the card (buttons and status) after a change from either side. |
+| `notification_dm.send_pending` | `notification_dm.py` | Sends pending reply and status update DMs to each eligible manager, with an Open task link built from `WORKBOARD_URL`; a failed send stays queued for the next team flush. |
+| `dm.refresh_card` | `dm.py` | Redraws the colored card and the thread status panel after a change from either side. |
 | `dm.remove_after_delete` | `dm.py` | After a manager deletes a task: deletes every Slack message of the task (the replies under each card first, then the card, replaced cards too) with `client.delete_message` (`chat.delete`), then redraws the assignee's Home tab. A message already gone is fine; any other Slack failure is logged and the rest are still tried. Never raises. Its input comes from the query `dm.removal_plan`, run before the delete because the delete takes the DM rows with it. |
 | `dm.post_comment`, `dm.post_manager_comment`, `dm.post_move` | `dm.py` | Post a comment or a move in the card's thread with the side's bar; every posted `ts` is remembered so the whole thread can be removed a few days after Done. |
 | `interactions.move` | `interactions.py` | The assignee moves their task (up to Review) through the same task command the board uses; returns a problem text or `None`. |
@@ -58,7 +60,7 @@ Commands change something and return nothing, or a problem message to show to th
 
 | Function | File | What it returns |
 | --- | --- | --- |
-| `interactions.reason_view`, `comment_view`, `details_view` | `interactions.py` | The form or popup to open, or why it cannot be opened (not your task, task is Done, ...). Read the database and Slack nothing. |
+| `interactions.reason_view`, `comment_view` | `interactions.py` | The form to open, or why it cannot be opened (not your task, task is Done, ...). Read the database and Slack nothing. |
 | `dm.removal_plan` | `dm.py` | For a task about to be deleted: every Slack message it has as (channel, ts), replies before their card, and the assignee's Slack id. Reads the database only; must run before the delete. |
 | `blocks.*` | `blocks.py` | Pure functions: task and person in, Slack blocks out. No database, no Slack. The Home tab lists the 8 most recently completed tasks (`HOME_MAX_DONE`) read-only, below the open ones. |
 | `client.*` | `client.py` | The thin Slack web API wrapper: `open_dm`, `post_message`, `update_message`, `delete_message`, `publish_home`, `post_with_pdf`. Errors become `SlackError`. |
@@ -82,7 +84,7 @@ server/slack/
 
 ## When a task is reassigned
 
-The new assignee gets their own DM card (the assignee's buttons: status dropdown and Comment), and the first message under it reads "<manager> reassigned this task to you." followed by the latest 10 comments, moves and reassignments already on the task, oldest first, as quotes with who said them (you, manager, admin, or previous assignee) and when, and a line saying how many earlier ones are not shown. The old assignee's card is closed: the title, "Reassigned to <name>", no buttons, so they cannot move it from there (the server also refuses). Anything said afterwards, from the board or from Slack, goes under the new card. Both people's Home tabs are redrawn. If the new assignee has no real Slack id nothing is sent to them (the old card is still closed); if Slack refuses the card it is tried again like any other, and the hand-over follows it. The earlier thread itself is not copied: its content is on the task's timeline, and the hand-over is a summary of that.
+The new assignee gets their own DM card with the status panel in its thread. The next thread reply reads "<manager> reassigned this task to you" followed by the latest 10 comments, moves and reassignments already on the task, oldest first, as quotes with who said them (you, manager, admin, or previous assignee) and when, and a line saying how many earlier ones are not shown. The old assignee's card is closed: the title, "Reassigned to <name>", no controls, so they cannot move it from there (the server also refuses). Anything said afterwards, from the board or from Slack, goes under the new card. Both people's Home tabs are redrawn. If the new assignee has no real Slack id nothing is sent to them (the old card is still closed); if Slack refuses the card it is tried again like any other, and the hand-over follows it. The earlier thread itself is not copied: its content is on the task's timeline, and the hand-over is a summary of that.
 
 ## Not done or not checked
 
