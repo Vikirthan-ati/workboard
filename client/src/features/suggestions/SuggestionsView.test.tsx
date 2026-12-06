@@ -70,18 +70,17 @@ describe('SuggestionsView for an admin', () => {
   ];
   const admin = { isManager: false, isAdmin: true, team: null, user: { id: 'a1' } };
 
-  it('reads any team: starts on the first, offers every team, can sync it, and shows no other action', () => {
+  it('can manage suggestions for any team: starts on the first and offers every team', () => {
     h.me = admin;
     h.teams = teams;
     render(<SuggestionsView />);
 
     expect(h.suggestionsFor).toHaveBeenLastCalledWith('t1');
     expect(screen.getByRole('combobox', { name: 'Team' })).toHaveTextContent('NPI (Asha Rao)');
-    expect(screen.getByText(/Read-only view of NPI/)).toBeInTheDocument();
+    expect(screen.getByText(/Tasks found in the standup notes/)).toBeInTheDocument();
     expect(screen.getByText('Design weld jig')).toBeInTheDocument(); // the suggestions are there to read
     expect(screen.getByRole('button', { name: 'Sync' })).toBeEnabled(); // an admin may sync, to check the connection
-    expect(screen.queryByRole('button', { name: /^Add \(/ })).not.toBeInTheDocument();
-    for (const name of ['Select', 'Edit', 'Reject', 'Restore']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Add \(/ })).toBeInTheDocument();
   });
 
   it('can still act on the team the admin runs themselves', () => {
@@ -123,11 +122,11 @@ describe('SuggestionsView', () => {
     expect(screen.getByText('Suggestions are for team managers')).toBeInTheDocument();
   });
 
-  it('says when the team has no standup channel, and cannot sync', () => {
+  it('can sync standups without a mapped channel', () => {
     h.page = loaded([asha], { standupChannelId: null });
     render(<SuggestionsView />);
-    expect(screen.getByText('No standup channel yet')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Sync' })).toBeDisabled();
+    expect(screen.queryByText('No standup channel yet')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sync' })).toBeEnabled();
   });
 
   it('explains when the standup posts cannot be read, instead of saying nobody posted, and still shows the suggestions', () => {
@@ -139,11 +138,10 @@ describe('SuggestionsView', () => {
     expect(screen.getByText('Design weld jig')).toBeInTheDocument(); // the suggestions we already hold are still there
   });
 
-  it('says when the team\'s channel has no posts at all, which usually means the wrong channel id', () => {
-    h.page = loaded([asha, ravi, divya].map((e) => ({ ...e, standup: null })), { standupProblem: 'channel_empty', standupChannelId: 'C0WRONG' });
+  it('says when none of the team members posted this week', () => {
+    h.page = loaded([asha, ravi, divya].map((e) => ({ ...e, standup: null })), { standupProblem: 'no_posts' });
     render(<SuggestionsView />);
-    expect(screen.getByText('No standup posts found in this team’s channel')).toBeInTheDocument();
-    expect(screen.getByText(/C0WRONG/)).toBeInTheDocument();
+    expect(screen.getByText('No standup posts found for this team')).toBeInTheDocument();
     expect(screen.getAllByText('No standup posted this week.').length).toBeGreaterThan(0); // each person still says so
   });
 
@@ -186,10 +184,16 @@ describe('SuggestionsView', () => {
 
   it('shows each card with its description, quote and default due date, and what state it is in', () => {
     render(<SuggestionsView />);
-    const card = within(screen.getByText('Design weld jig').closest('article')!);
+    const article = screen.getByText('Design weld jig').closest('article')!;
+    const card = within(article);
     expect(card.getByText('The jig design is ready.')).toBeInTheDocument();
     expect(card.getByText(/Start the weld jig design/)).toBeInTheDocument();
     expect(card.getByText(/Due Fri 13 Nov \(default\)/)).toBeInTheDocument();
+    const select = card.getByRole('button', { name: 'Select' });
+    const assignee = card.getByText('Ravi');
+    const dates = card.getByText(/Start Mon/);
+    expect(select.compareDocumentPosition(assignee) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(assignee.compareDocumentPosition(dates) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText('Rejected')).toBeInTheDocument();
     expect(screen.getByText('Added to board')).toBeInTheDocument();
     expect(screen.getByText('Related to: Existing order')).toBeInTheDocument();

@@ -1,5 +1,5 @@
-"""A person who is both admin and manager: full rights on the team they run, and on every other team's board only
-what any admin has (read, and comment on a task that is not Done). Admin never widens what a manager may do to tasks."""
+"""A person who is both admin and manager: full rights on the team they run, and, as an admin, the same full rights on
+every other team's board. A new task still lands on their own team."""
 import pytest
 
 from tests.conftest import make_team
@@ -34,24 +34,21 @@ def test_on_their_own_team_they_act_fully(directory, world):
     assert directory.call(asha, "DELETE", f"/tasks/{tid}").status_code == 204
 
 
-def test_on_another_team_they_read_and_comment_but_change_nothing(directory, world):
+def test_on_another_team_they_act_fully_as_an_admin(directory, world):
     asha, tid = world["asha"], world["theirs"]["id"]
+
+    other = directory.call(asha, "GET", f"/board?team={world['qa']['id']}").json()
+    assert other["read_only"] is False
+    [card] = other["tasks"]
+    assert card["actions"]["can_edit"] and card["actions"]["can_delete"] and card["actions"]["can_comment"]
+    assert card["actions"]["transitions"]
 
     assert directory.call(asha, "GET", f"/tasks/{tid}").status_code == 200
     assert directory.call(asha, "POST", f"/tasks/{tid}/comments", json={"body": "Looks fine"}).status_code == 201
-    for method, path, body in (
-        ("PATCH", f"/tasks/{tid}", {"title": "Mine now"}),
-        ("POST", f"/tasks/{tid}/status", {"to": "in_progress"}),
-        ("DELETE", f"/tasks/{tid}", None),
-    ):
-        res = directory.call(asha, method, path, json=body)
-        assert (res.status_code, res.json()["detail"]["code"]) == (403, "forbidden"), (method, path)
-
-    other = directory.call(asha, "GET", f"/board?team={world['qa']['id']}").json()
-    assert other["read_only"] is True
-    [card] = other["tasks"]
-    assert card["actions"] == {"can_edit": False, "can_delete": False, "can_change_assignee": False, "can_comment": True, "transitions": []}
-    assert directory.call(world["boss"], "GET", f"/tasks/{tid}").json()["task"]["title"] == "QA task"  # nothing was changed
+    assert directory.call(asha, "PATCH", f"/tasks/{tid}", json={"title": "Edited by admin"}).status_code == 200
+    assert directory.call(asha, "POST", f"/tasks/{tid}/status", json={"to": "in_progress"}).status_code == 200
+    assert directory.call(world["boss"], "GET", f"/tasks/{tid}").json()["task"]["title"] == "Edited by admin"
+    assert directory.call(asha, "DELETE", f"/tasks/{tid}").status_code == 204
 
 
 def test_a_new_task_always_lands_on_their_own_team_and_cannot_be_given_to_the_other_team(directory, world):

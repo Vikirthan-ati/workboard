@@ -44,10 +44,10 @@ def world(directory, admin, monkeypatch):
     asha, ravi = directory.person("Asha"), directory.person("Ravi")
     team = make_team(directory, admin, "NPI", asha)
     directory.call(asha, "POST", f"/teams/{team['id']}/members", json={"person_id": str(ravi.id)})
-    state = {"subs": [], "answers": [], "prompts": [], "channels": []}
+    state = {"subs": [], "answers": [], "prompts": [], "lookups": []}
 
-    def list_submissions(channel, since):
-        state["channels"].append((channel, since))
+    def list_submissions_for(slack_ids, emails, since):
+        state["lookups"].append((slack_ids, emails, since))
         return state["subs"]
 
     def complete_json(text, schema):
@@ -57,7 +57,7 @@ def world(directory, admin, monkeypatch):
             raise reply
         return reply
 
-    monkeypatch.setattr(sync.reader, "list_submissions", list_submissions)
+    monkeypatch.setattr(sync.reader, "list_submissions_for", list_submissions_for)
     monkeypatch.setattr(extract, "complete_json", complete_json)
     monkeypatch.setattr(settings, "llm_model", "test-model")
     return {"asha": asha, "ravi": ravi, "team": team, "admin": admin, "directory": directory, **state}
@@ -77,15 +77,16 @@ def test_the_week_starts_on_monday(day, monday):
 def test_a_sync_asks_only_for_this_weeks_standups(world):
     run(world)
 
-    [(channel, since)] = world["channels"]
-    assert channel == "C0TEST"  # the channel make_team gives every team
+    [(slack_ids, emails, since)] = world["lookups"]
+    assert set(slack_ids) == {world["asha"].slack_user_id, world["ravi"].slack_user_id}
+    assert set(emails) == {world["asha"].email, world["ravi"].email}
     assert since == week_start(TODAY) and since.weekday() == 0  # this week's Monday, not fourteen days back
 
 
 def test_a_scheduled_sync_asks_only_for_this_weeks_standups_too(db, world):
     sync.sync_team_scheduled(db, uuid.UUID(world["team"]["id"]))
 
-    assert {since for _, since in world["channels"]} == {week_start(TODAY)}  # the read step and the suggest step both ask
+    assert {since for _, _, since in world["lookups"]} == {week_start(TODAY)}  # the read step and suggest step both ask
 
 
 def run(world, actor=None):
@@ -106,7 +107,7 @@ def test_a_team_members_standup_becomes_suggestions_with_the_friday_default(db, 
     assert (s.person_id, s.title, s.state, s.late_reply, s.model) == (world["ravi"].id, "Design weld jig for rear axle", "pending", True, "test-model")
     assert (s.due_at, s.due_is_default, s.start_at) == (MONDAY + timedelta(days=4), True, MONDAY)
     assert s.evidence_quote == QUOTE and s.prompt_hash == prompt.PROMPT_HASH and s.task_id is None
-    assert world["channels"][0][0] == "C0TEST"
+    assert world["lookups"][0][2] == week_start(TODAY)
     assert "Submitter: Whoever" in world["prompts"][0]
 
 
@@ -158,28 +159,48 @@ def test_a_default_friday_that_has_passed_leaves_no_date(db, world):
     assert [(s.due_at, s.due_is_default) for s in stored(db)] == [(None, False)]
 
 
-def test_people_are_matched_by_email_when_the_slack_id_does_not_match_and_strangers_are_skipped(db, world):
+def test_people_with_an_unmatched_slack_id_and_strangers_are_skipped(db, world):
     world["subs"] += [
         submission(1, slack="UNOPE", email="RAVI@atimotors.com"),
         submission(2, slack="UNOPE", email="stranger@example.org"),
     ]
-    world["answers"] += [answer(model_item()), answer(model_item(title="Order bracket samples"))]
+    world["answers"] += [answer(model_item())]
 
     run(world)
 
-    assert [s.person_id for s in stored(db)] == [world["ravi"].id]
-    assert len(world["prompts"]) == 1  # the stranger's standup never reached the model
+    assert stored(db) == []
+    assert world["prompts"] == []  # neither unmatched Slack ID reached the model
 
 
-def test_an_unchanged_submission_is_not_read_again_even_when_it_gave_nothing(db, world):
+def test_a_manual_suggest_can_rerun_an_unchanged_submission(db, world):
     world["subs"].append(submission(slack=world["ravi"].slack_user_id))
-    world["answers"].append(answer())  # nothing worth tracking
+    world["answers"] += [answer(), answer()]  # allow another model result for the same unchanged post
 
     run(world)
     run(world)
 
-    assert len(world["prompts"]) == 1 and stored(db) == []
+    assert len(world["prompts"]) == 2 and stored(db) == []
     assert db.scalars(select(StandupRead)).one().content_hash
+
+
+def test_manual_reruns_include_rejected_suggestions_and_drop_close_rewordings(db, world):
+    world["subs"].append(submission(slack=world["ravi"].slack_user_id))
+    rejected = old_row(db, world, world["ravi"], "Get bracket samples confirmation", "rejected", MONDAY)
+    world["answers"].append(answer(model_item(title="Get supplier confirmation for bracket samples")))
+
+    run(world)
+
+    assert "Get bracket samples confirmation (previously rejected suggestion, Ravi)" in world["prompts"][0]
+    assert [s.id for s in stored(db)] == [rejected.id]
+
+
+def test_the_scheduled_job_skips_an_unchanged_submission(db, world):
+    world["subs"].append(submission(slack=world["ravi"].slack_user_id))
+
+    sync.sync_team_scheduled(db, uuid.UUID(world["team"]["id"]))
+    sync.sync_team_scheduled(db, uuid.UUID(world["team"]["id"]))
+
+    assert len(world["prompts"]) == 1
 
 
 def test_an_edited_submission_is_read_again_and_only_new_suggestions_are_added(db, world):
@@ -223,7 +244,7 @@ def test_syncing_someone_who_is_not_on_the_team_is_a_404_and_reads_nothing(db, w
         sync.suggest_team(db, world["asha"], uuid.UUID(world["team"]["id"]), outsider.id)
 
     assert (err.value.code, err.value.status_code) == ("person_not_on_team", 404)
-    assert world["prompts"] == [] and world["channels"] == []
+    assert world["prompts"] == [] and world["lookups"] == []
 
 
 def old_row(db, world, person, title, state, day):
@@ -306,10 +327,10 @@ def test_a_failed_model_call_keeps_earlier_work_and_is_tried_again(db, world):
     world["answers"].append(answer(model_item(title="Order bracket samples")))
     run(world)
 
-    assert len(world["prompts"]) == 3 and len(stored(db)) == 2  # only the failed submission was sent again
+    assert len(world["prompts"]) == 4 and len(stored(db)) == 2  # manual reruns re-read unchanged submissions; the failed one is tried again too
 
 
-def test_only_the_teams_manager_or_an_admin_may_sync_and_the_team_needs_a_channel(db, world, directory):
+def test_only_the_teams_manager_or_an_admin_may_sync_without_a_channel_requirement(db, world, directory):
     meena = directory.person("Meena")
     other = make_team(directory, world["admin"], "QA", directory.person("Zoe"))
 
@@ -322,6 +343,4 @@ def test_only_the_teams_manager_or_an_admin_may_sync_and_the_team_needs_a_channe
     qa = db.get(Team, uuid.UUID(other["id"]))
     qa.standup_channel_id = None
     db.commit()
-    with pytest.raises(AppError) as err:
-        sync.sync_team(db, db.get(Person, uuid.UUID(other["manager"]["id"])), qa.id)
-    assert (err.value.code, err.value.status_code) == ("standup_channel_not_set", 409)
+    sync.sync_team(db, db.get(Person, uuid.UUID(other["manager"]["id"])), qa.id)

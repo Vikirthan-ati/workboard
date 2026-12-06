@@ -4,6 +4,15 @@ This explains the production containers from scratch, then the plan for the two 
 the database and API containers exist (`docker-compose.yml`, `make prod-up`); the nginx and frontend container is
 planned and will be built when it is needed. HTTPS is the last step, after a domain exists; plain HTTP is fine until then.
 
+## Remote deploy
+
+`make prod-deploy DEPLOY_HOST=user@server DEPLOY_PATH=/path/to/workboard-plan` deploys a clean, pushed `main` checkout.
+It runs the tests by default (`RUN_TESTS=0` skips them), validates both Compose configurations, backs up the remote
+database when one is running, builds the app images locally, streams them over SSH, fast-forwards the server checkout,
+and waits for the API health check. The server needs Docker Compose, the repository checkout and its own `.env`; the
+local machine needs Docker and an SSH agent with permission to pull the repository from the server (`ssh-add -l`).
+The target refuses to deploy a feature branch, dirty checkout, or a local `main` that differs from `origin/main`.
+
 ## First, what is a container?
 
 A container is a small, sealed box that holds one program and everything that program needs to run (its libraries,
@@ -174,8 +183,9 @@ development, so real Google sign-in can be tried locally with no domain. For pro
 in `docker-compose.yml` (the prod stack passes the API only what it names): `GOOGLE_CLIENT_ID`,
 `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (`http://localhost:5173/api/auth/google/callback` while developing),
 `SECRET_KEY` (signs the tokens; generate with `openssl rand -hex 32`) and `TOKEN_TTL_SECONDS` (session length,
-default 28800 = 8 hours). There is no `FRONTEND_URL`: the callback is reached through the frontend's own address, so
-the redirects are relative. Until all of them are set, "Sign in with real Google" returns to the login page with
+default 28800 = 8 hours). The Google callback is reached through the frontend's own address, so the OAuth redirects
+are relative. `WORKBOARD_URL` is separate and is used by Slack reply notifications to build Open task links. Until all
+Google settings are set, "Sign in with real Google" returns to the login page with
 "Google sign-in is not configured on this server", and nothing else is affected.
 
 The frontend is ready: the login page reads `/login?code=` and `/login?error=`, trades the code, and the session's
@@ -191,6 +201,7 @@ settings empty each part stays off and the rest of the stack runs as before.
 | The standup database (read only, a copy) | `STANDUP_DB_URL=sqlite:////opt/standup-snapshot/standup.db`, and `STANDUP_DB_DIR` if the copy's folder is not `./standup-snapshot` | The API container. The folder is mounted read only at `/opt/standup-snapshot`; the container's user (uid 10001) must be able to read it. See "The standup database copy" below. |
 | The language model for suggestions | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` (`LLM_BASE_URL` only for an OpenAI-compatible host) | The API container |
 | Channel announcements and DM cards | `SLACK_BOT_TOKEN` | The API container |
+| Reply notification DMs and Open task links | `SLACK_BOT_TOKEN`, `WORKBOARD_URL` | The API container |
 | DM buttons and the update form | `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` | The `slack` container (the API's image with `python -m slack.listener`). It connects out to Slack, so it needs no public address. Without both tokens it says so in its log and idles. |
 
 How to create the app and get the tokens: `docs/SLACK_SETUP.md`. Check the listener with `docker compose logs slack`.

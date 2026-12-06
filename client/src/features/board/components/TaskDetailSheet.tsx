@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import { ArrowBendUpLeft, ChatCircle, Clock, PencilSimple, Prohibit, Trash, UserSwitch } from '@phosphor-icons/react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { ArrowBendUpLeft, ChatCircle, Clock, DownloadSimple, File, PencilSimple, Prohibit, Trash, UserSwitch } from '@phosphor-icons/react';
 import { Avatar } from '../../../app/components/ui/avatar';
 import { Badge } from '../../../app/components/ui/badge';
 import { Button } from '../../../app/components/ui/button';
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../../app/components/ui/dialog';
+import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../../app/components/ui/dialog';
 import { Label } from '../../../app/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../../app/components/ui/select';
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../../../app/components/ui/sheet';
@@ -12,9 +13,93 @@ import { Textarea } from '../../../app/components/ui/textarea';
 import { useToast } from '../../../app/components/ui/toast';
 import { StatusChip } from '../../../app/components/ui/status-chip';
 import { formatDateTime, formatDue } from '../../../app/lib/format';
-import { STATUS_LABEL, type ActivityItem, type Me, type Task, type Transition } from '../../../app/types/types';
+import { STATUS_LABEL, type ActivityAttachment, type ActivityItem, type Me, type Task, type Transition } from '../../../app/types/types';
 import { errorMessage } from '../../../services/api';
 import { useAddComment, useDeleteTask, useTask, useUpdateTask } from '../hooks';
+import { useMarkTaskCommentsSeen } from '../../notifications/hooks';
+import { getActivityAttachmentPreview } from '../../../services/tasks';
+
+function AttachmentMessage({ file, canOpenSlack }: { file: ActivityAttachment; canOpenSlack: boolean }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [imageOpen, setImageOpen] = useState(false);
+  const { toast } = useToast();
+  const isMedia = /^(image|video|audio)\//.test(file.mimetype);
+  async function download() {
+    if (!file.previewUrl) return;
+    setDownloading(true);
+    try {
+      const blob = await getActivityAttachmentPreview(`${file.previewUrl}?download=true`);
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = file.name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch {
+      toast('Could not download this file. Try again or open it in Slack.', 'danger');
+    } finally {
+      setDownloading(false);
+    }
+  }
+  useEffect(() => {
+    if (!isMedia || !file.previewUrl) return;
+    let active = true;
+    let objectUrl: string | null = null;
+    getActivityAttachmentPreview(file.previewUrl)
+      .then((blob) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(() => { if (active) setFailed(true); });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [file.previewUrl, isMedia]);
+
+  return (
+    <div className="mt-2 overflow-hidden rounded-lg border border-line bg-surface-subtle">
+      {src && !failed && file.mimetype.startsWith('image/') && (
+        <button
+          type="button"
+          aria-label={`Open image: ${file.name}`}
+          onClick={() => setImageOpen(true)}
+          className="flex w-full cursor-zoom-in justify-center p-2 focus-ring"
+        >
+          <img src={src} alt={file.name} className="max-h-80 max-w-full object-contain" />
+        </button>
+      )}
+      <Dialog open={imageOpen} onOpenChange={setImageOpen}>
+        <DialogContent className="max-h-[96vh] w-[96vw] max-w-[1200px]">
+          <DialogHeader>
+            <DialogTitle>{file.name}</DialogTitle>
+            <DialogCloseButton />
+          </DialogHeader>
+          <DialogBody className="flex items-center justify-center p-3">
+            {src && <img src={src} alt={file.name} className="max-h-[calc(96vh-6rem)] max-w-full object-contain" />}
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
+      {src && !failed && file.mimetype.startsWith('video/') && <div className="flex justify-center"><video src={src} controls preload="metadata" className="max-h-80 max-w-full" aria-label={file.name} /></div>}
+      {src && !failed && file.mimetype.startsWith('audio/') && <audio src={src} controls preload="metadata" className="w-full p-3" aria-label={file.name} />}
+      {isMedia && !src && !failed && <p className="p-4 text-center text-sm text-ink-subtle">Loading preview…</p>}
+      {(!isMedia || failed) && (
+        <div className="flex min-w-0 flex-wrap items-center justify-center gap-3 p-3 text-center">
+          <File size={22} className="shrink-0 text-ink-subtle" aria-hidden />
+          <span className="min-w-0 flex-1 truncate text-sm text-ink">{file.name}</span>
+          {file.previewUrl && <Button type="button" variant="default" size="sm" onClick={() => void download()} disabled={downloading} className="inline-flex shrink-0 items-center gap-1"><DownloadSimple size={16} aria-hidden />{downloading ? 'Downloading…' : 'Download'}</Button>}
+          {canOpenSlack && file.permalink && <a className="shrink-0 text-sm text-ink-muted hover:underline" href={file.permalink} target="_blank" rel="noreferrer noopener">Open in Slack</a>}
+        </div>
+      )}
+      {isMedia && failed && !file.permalink && <p className="px-3 pb-3 text-xs text-ink-subtle">Preview unavailable.</p>}
+    </div>
+  );
+}
 
 interface Props {
   taskId: string | null;
@@ -44,7 +129,7 @@ function CommentBox({ taskId }: { taskId: string }) {
   const [text, setText] = useState('');
   return (
     <form
-      className="mt-4 flex flex-col gap-2"
+      className="flex shrink-0 flex-col gap-2 border-t border-line pt-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (!text.trim()) return;
@@ -52,39 +137,62 @@ function CommentBox({ taskId }: { taskId: string }) {
       }}
     >
       <Label htmlFor="task-comment">Add a comment</Label>
-      <Textarea id="task-comment" value={text} onChange={(e) => setText(e.target.value)} maxLength={1000} />
+      <Textarea
+        id="task-comment"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }
+        }}
+        maxLength={1000}
+      />
+      <p className="text-xs text-ink-subtle">Press Enter to comment; Shift+Enter for a new line.</p>
       <Button type="submit" variant="outline" size="sm" className="self-end" disabled={!text.trim() || add.isPending}>Comment</Button>
     </form>
   );
 }
 
 /** Conversation and history kept apart: comments open first, the audit trail is one tab away. */
-function Discussion({ task, entries }: { task: Task; entries: ActivityItem[] }) {
+function Discussion({ task, entries, me, selectedTab, onTabChange }: { task: Task; entries: ActivityItem[]; me: Me; selectedTab: string; onTabChange: (tab: string) => void }) {
   const comments = entries.filter((a) => a.kind === 'comment');
   const history = entries.filter((a) => a.kind !== 'comment');
+  const commentsScroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const scroller = commentsScroller.current;
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }, [task.id, comments.at(-1)?.id]);
   return (
-    <Tabs defaultValue="comments">
-      <FilterTabsList aria-label="Comments and timeline">
+    <Tabs value={selectedTab} onValueChange={onTabChange} className="flex min-h-0 flex-1 flex-col">
+      <FilterTabsList aria-label="Comments and timeline" className="shrink-0">
         <FilterTabsTrigger value="comments" className="inline-flex items-center gap-1.5"><ChatCircle size={14} aria-hidden />Comments<Badge>{comments.length}</Badge></FilterTabsTrigger>
         <FilterTabsTrigger value="timeline" className="inline-flex items-center gap-1.5"><Clock size={14} aria-hidden />Timeline<Badge>{history.length}</Badge></FilterTabsTrigger>
       </FilterTabsList>
 
-      <TabsContent value="comments" className="mt-4">
-        {comments.length === 0 ? (
-          <p className="text-base text-ink-subtle">No comments yet.</p>
-        ) : (
-          <ul className="flex flex-col gap-4">
-            {comments.map((a) => (
-              <li key={a.id} className="flex gap-2.5">
-                <Avatar size="sm" name={a.actor.displayName} className="mt-0.5" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-base"><span className="font-medium text-ink">{a.actor.displayName}</span> <span className="text-xs text-ink-subtle tabular-nums">{formatDateTime(a.createdAt)}</span>{a.source === 'slack' && <Badge className="ml-2">Slack</Badge>}</p>
-                  <p className="mt-0.5 whitespace-pre-wrap text-base text-ink-muted">{a.note}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+      <TabsContent value="comments" className="mt-0 hidden min-h-0 flex-1 flex-col data-[state=active]:flex">
+        <div ref={commentsScroller} data-testid="task-comments-scroll" className="min-h-0 flex-1 overflow-y-auto py-3">
+          {comments.length === 0 ? (
+            <div className="flex min-h-full flex-col items-center justify-center gap-2 text-ink-subtle">
+              <ChatCircle size={28} weight="light" aria-hidden />
+              <p className="text-base">No comments yet.</p>
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-4">
+              {comments.map((a) => (
+                <li key={a.id} className="flex gap-2.5">
+                  <Avatar size="sm" name={a.actor.displayName} className="mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-base"><span className="font-medium text-ink">{a.actor.displayName}</span> <span className="text-xs text-ink-subtle tabular-nums">{formatDateTime(a.createdAt)}</span>{a.source === 'slack' && <Badge className="ml-2">Slack</Badge>}</p>
+                    {a.note && <p className="mt-0.5 whitespace-pre-wrap text-base text-ink-muted">{a.note}</p>}
+                    {(a.attachments ?? []).map((file) => <AttachmentMessage key={file.id} file={file} canOpenSlack={a.actor.id === me.user.id} />)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
         {task.actions.canComment ? (
           <CommentBox taskId={task.id} />
         ) : (
@@ -92,8 +200,8 @@ function Discussion({ task, entries }: { task: Task; entries: ActivityItem[] }) 
         )}
       </TabsContent>
 
-      <TabsContent value="timeline" className="mt-4">
-        <ol className="relative flex flex-col gap-4 border-l border-line pl-4">
+      <TabsContent value="timeline" className="mt-0 hidden min-h-0 flex-1 overflow-y-auto data-[state=active]:block">
+        <ol className="relative flex flex-col gap-4 border-l border-line py-3 pl-4">
           {history.map((a) => (
             <li key={a.id} className="relative">
               <span aria-hidden className="absolute -left-[21px] top-1.5 size-1.5 rounded-full bg-ink-subtle" />
@@ -110,12 +218,23 @@ function Discussion({ task, entries }: { task: Task; entries: ActivityItem[] }) 
 }
 
 export function TaskDetailSheet({ taskId, me, readOnly = false, onClose, onEdit, onTransition }: Props) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const detail = useTask(taskId);
   const del = useDeleteTask();
+  const markCommentsSeen = useMarkTaskCommentsSeen();
   const { toast } = useToast();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [reassign, setReassign] = useState(false);
   const task = detail.data?.task;
+  const selectedTab = searchParams.get('tab') === 'timeline' ? 'timeline' : 'comments';
+  useEffect(() => {
+    if (taskId && detail.data?.task.id && selectedTab === 'comments') markCommentsSeen.mutate(taskId);
+  }, [taskId, detail.data?.task.id, selectedTab]);
+  function changeTab(tab: string) {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', tab);
+    setSearchParams(next, { replace: true });
+  }
 
   return (
     <Sheet open={!!taskId} onOpenChange={(o) => !o && onClose()}>
@@ -147,7 +266,9 @@ export function TaskDetailSheet({ taskId, me, readOnly = false, onClose, onEdit,
               </SheetDescription>
             </SheetHeader>
 
-            <SheetBody className="flex flex-col gap-6">
+            <SheetBody className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div className="max-h-[42%] shrink-0 overflow-y-auto py-5">
+              <div className="flex flex-col gap-4">
               {task.latestReason && (
                 <div className="rounded-lg border border-line bg-surface-subtle px-3.5 py-3 text-base">
                   <p className="mb-1 flex items-center gap-1.5 font-semibold text-ink">
@@ -176,8 +297,9 @@ export function TaskDetailSheet({ taskId, me, readOnly = false, onClose, onEdit,
                 <dt className="text-ink-subtle">Due</dt>
                 <dd className="text-ink tabular-nums">{formatDue(task.dueAt, task.status === 'done')}</dd>
               </dl>
-
-              <Discussion key={task.id} task={task} entries={detail.data!.timeline} />
+              </div>
+              </div>
+              <Discussion key={task.id} task={task} entries={detail.data!.timeline} me={me} selectedTab={selectedTab} onTabChange={changeTab} />
             </SheetBody>
 
             {!readOnly && <SheetFooter className="justify-between">

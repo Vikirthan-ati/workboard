@@ -9,8 +9,8 @@ Follows `frontend-architecture-template.md` (React + Vite + React Router + React
 ```
 client/src/
 ├── app/
-│   ├── App.tsx             Route tree (guard lives in AppShell)
-│   ├── components/         AppShell, ui/* (AtiUI copies + sheet.tsx)
+│   ├── App.tsx             Role-based route tree
+│   ├── components/         AppShell, HomeRedirect, RequireRole, ui/* (AtiUI copies + sheet.tsx)
 │   ├── constants/          queryKeys.ts
 │   ├── domain/             dates.ts, report.ts  (pure helpers; permission rules live on the server)
 │   ├── lib/                utils.ts (cn), theme.tsx, format.ts
@@ -19,7 +19,7 @@ client/src/
 │   ├── auth/               LoginPage, DevAccountChooser (dev builds only), hooks/ (Google exchange, dev sign-in, sign out)
 │   ├── board/              BoardView, components/ (Kanban, card, detail sheet, dialogs, report), hooks/
 │   ├── team/               TeamView, TeamMembersPanel, TeamSection, filters, add / remove dialogs, reason dialog, NoTeamPage, hooks/
-│   └── admin/              TeamsView (Teams portal: Teams, Admins, Audit log tabs), create / delete team, manager and admin dialogs, hooks/
+│   └── admin/              ManageUsersView (Teams, Users, Audit log tabs), create / delete team, manager and admin dialogs, hooks/
 ├── hooks/                  useCurrentUser (global)
 ├── shared/                 empty
 ├── services/               api.ts barrel, axiosInstance.ts, backendTypes.ts, mappers.ts, auth / tasks / teams / admin / reports .ts, session.ts
@@ -31,19 +31,28 @@ client/src/
 View -> feature hook (`useQuery` / `useMutation`) -> `services/api` -> `apiClient` -> response in `backendTypes` shape (snake_case) -> mapper in `services/mappers.ts` -> frontend type (camelCase) -> React Query cache -> view. Task mutations invalidate `BOARD_KEY`, `TASK_KEY` and `ME_KEY` (header counts); team and admin mutations invalidate `TEAMS_KEY`, `UNASSIGNED_KEY`, `AUDIT_KEY`, `USERS_KEY` plus the board and `ME_KEY`. All keys come from `app/constants/queryKeys.ts`.
 
 401 is handled once in `services/axiosInstance.ts`: it clears the session and dispatches `workboard:unauthorized`; `AppShell` listens and redirects to `/login`.
+403 dispatches `workboard:forbidden`; `AppShell` invalidates `ME_KEY` so route guards refresh the cached role after a blocked request.
 
 ## Routing
 
 ```
-/login                public
-/                     team board   (home for everyone, always a Kanban board; no team: "No team yet" page; an admin who runs no team: redirect to /boards)
-/boards               Redirects to /boards/<team-name> (admin; the admin's own team, else the first team; others go to /)
-/boards/:team         Any team's board, read-only (admin; `:team` is the team name as a slug, e.g. /boards/npi)
-/team                 My team: the people a manager assigns work to (manager)
-/admin                Teams portal (admin; the view itself shows "Admins only" to anyone else)
+/login                       public; `?next=` returns to a safe local path after sign-in
+/                            role-aware redirect to `/manager` or `/admin/manageusers`; a person without team access sees NoTeamPage
+/tasks/:taskId               signed-in deep link; one task lookup redirects to the authorized team route
+/manager                     manager or lead board; a lead can choose an authorized team
+/manager/:team               one authorized manager/lead team board
+/manager/:team/:taskId       team board with the task panel open
+/manager/manageusers         own team or led-team people
+/manager/suggestions         manager or lead suggestions
+/admin                       redirects to `/admin/manageusers`
+/admin/manageusers           Teams, Users and Audit log tabs (admin)
+/admin/teamboards            admin board picker
+/admin/teamboards/:team      one team's board (admin)
+/admin/teamboards/:team/:taskId  team board with the task panel open
+/admin/suggestions           suggestions across teams (admin)
 ```
 
-All sit under the AppShell guard. The URL is only the page: `/`, `/team`, `/admin`, `/boards/npi` (the admin's team as a name slug, `app/lib/slug.ts`). No ids, no filters. The board's view (Needs attention tick, person, filters, open task) is kept per team in `sessionStorage` (`wb_board:<team>`, `useBoardParams`), so a refresh or a trip to another page brings it back; it ends with the tab. The one exception is the header's "Needs review" link, `/?filter=needs_review`, applied once and then dropped from the URL. Nothing in the URL grants access: the server checks every request.
+The AppShell requires a signed-in session; `/admin` and `/manager` layouts also check the cached role. The session token is in same-origin `localStorage` so links from Slack can open in a new tab without losing the login; the server token expiry still applies. The task id is in the URL so a task can be opened from Slack or the notification panel. Team selection, person, filters and search stay per-team in `sessionStorage` (`wb_board:<team>`, `useBoardParams`). The `ME_KEY` role is cached for the login session and refreshed after sign-in, sign-out, or a 401/403 path. Nothing in the URL grants access: the server checks every request. Old `/boards`, `/team` and `/suggestions` paths redirect to the role-based routes for a release.
 
 ## Deviations from the template
 

@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     dev_auth: bool = False
     allowed_email_domain: str = "atimotors.com"
     bootstrap_admin_emails: str = ""
+    workboard_url: str = "http://localhost:5173"
 
     # Google sign-in. The client id and secret come from the Google Cloud OAuth client; the redirect address is
     # where Google sends the browser back (it must be one of the client's authorised redirect URIs). SECRET_KEY

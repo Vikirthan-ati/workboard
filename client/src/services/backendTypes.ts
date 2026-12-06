@@ -22,8 +22,18 @@ export interface WireIdentity {
   active: boolean;
   team_id: string | null;
   team_name: string | null;
+  lead_team_ids?: string[];
   /** Their tasks that are not Done. Only `GET /teams/{id}/members` fills it in. */
   open_task_count?: number | null;
+}
+
+export interface WireTeamSuggestionsPage extends WireSuggestionsPage {
+  team_id: string;
+  team_name: string;
+}
+
+export interface WireMultiTeamSuggestions {
+  teams: WireTeamSuggestionsPage[];
 }
 
 /** One line of the dev sign-in list (GET /dev/accounts, served only while the server runs with DEV_AUTH). */
@@ -71,7 +81,6 @@ export interface WireStandupPost {
 }
 
 export interface WireSuggestionsPage {
-  standup_channel_id: string | null;
   last_synced_at: string | null;
   standup_problem: string | null;
   people: {
@@ -143,6 +152,7 @@ export interface WireTask {
   overdue: boolean;
   due_soon: boolean;
   needs_reassignment: boolean;
+  unread_updates: boolean;
   returned: boolean;
   latest_reason: { kind: string; note: string; at: string; actor_name: string } | null;
   actions: {
@@ -152,6 +162,22 @@ export interface WireTask {
     can_comment: boolean;
     transitions: WireTransition[];
   };
+}
+
+export interface WireTaskUpdateNotification {
+  id: string;
+  kind: 'reply' | 'status';
+  task_id: string;
+  task_number: number;
+  title: string;
+  actor_name: string;
+  summary: string;
+  team: string;
+  created_at: string;
+}
+
+export interface WireUnreadCount {
+  count: number;
 }
 
 export interface WireActivity {
@@ -166,6 +192,15 @@ export interface WireActivity {
   new_value: string | null;
   note: string | null;
   created_at: string;
+  attachments: WireActivityAttachment[];
+}
+
+export interface WireActivityAttachment {
+  id: string;
+  name: string;
+  mimetype: string;
+  permalink: string | null;
+  preview_url: string | null;
 }
 
 export interface WireBoardTeam {

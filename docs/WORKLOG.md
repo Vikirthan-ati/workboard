@@ -1,22 +1,130 @@
 # Work log
 
-Day-by-day record for people who were not there. Newest entry first. Commit ids are filled in when commits are made; everything below is committed (the 19 Oct entries list their commits).
+Day-by-day record for people who were not there. Newest entry first. Commit ids are filled in when commits are made; later completed entries supersede older progress checkpoints.
 
 ## Status board
 
 | Area | State |
 |---|---|
 | Managers-only model (users vs people, teams, one-to-one cardinality) | Done; the rules live on the server only (`security/authorization.py`), 739 server tests (10 Nov, later) |
-| Admin Teams portal (`/admin`) | Rebuilt on the real API (17 Oct): grouped collapsible teams, search, role filter, Manager / Member dropdown, Admin tick, dustbin, create / delete team, paged audit log. Looked at in a browser, light and dark (Teams tab light, Audit tab dark); dialogs not yet clicked through; no component tests yet |
-| Manager My team (`/team`) and "No team yet" page | My team rebuilt on the real API (search, add, dustbin); not yet looked at in a browser after the rebuild |
-| Board (one per team) | On the real API; home for every role; drag to move (Resume button on a blocked task); admins may comment on any board; five cards per column with "Load more" and a five-minute client cache (10 Nov); looked at in a browser, light and dark. Some of 17 Oct's changes (admin comments, delete / reassign audit) and all of 10 Nov's (paging, import confirmation) not yet looked at in a browser |
-| Standup suggestions (inbox, lifecycle rules, standup-DB reader and Groq extraction design) and the weekly handover note | Suggestions are back (13 Nov, `8aa2672`): `server/standups/`, `client/src/features/suggestions/`, a scheduler read from `STANDUP_SYNC_SCHEDULE`; faked in tests, not tried against the real standup database. The weekly handover note is still out (snapshot folder `workboard-suggestions-snapshot`) |
-| Backend (FastAPI + Postgres) | Identity (people, teams, admin, audit), tasks (tasks, timeline, comments, board query, team reports) and auth (Google sign-in, signed tokens) built, plus bulk import from Excel, sign-out of every session, sign-in audit and rate limits (10 Nov), board paging and import confirmation (10 Nov, later); 739 server tests pass (10 Nov, later; coverage last measured at 100% on 19 Oct, not re-measured) (Google faked). The frontend talks to it for everything. Google sign-in not yet tried against real Google. |
+| Admin Manage users (`/admin/manageusers`) | Teams, Users and admin-only Audit log tabs. Users has grouped roles, shared search/filter/table patterns, role changes, lead assignment, team-member removal and soft-removal of next-level managers. |
+| Manager Manage users (`/manager/manageusers`) | Complete. Managers see their own team; next-level managers can select a led team. |
+| Role-based routes and task links | Complete. `/admin` and `/manager` layouts, local `?next=` login return, task links that return to the caller's authorized team board, and session-only role caching. |
+| Task updates | Complete. Replies and status changes persist per manager in the database; Work Board bell, task-card marker, Slack bot DMs and manager-only Home-tab **Updates** view share the unread state. PR #6 is merged. |
+| Board (one per team) | Real API. Admins and next-level managers select one authorized team board; task create/import follows the selected team. Managers remain on their own team's board. Task IDs use team routes. Task numbers remain workboard-wide. |
+| Standup suggestions | Suggestions use Slack ID matching across channels, manager/lead/admin team access, scheduled sync and manual reruns. Old-cycle cards are hidden after a newer standup or successful current-week sync; accepted cards stay attached to their tasks. E2E covers selection and adding; real standup DB/LLM credentials are not configured in this test environment. |
 | Local setup and production stack | `.env` (copy `.env.example`) drives `make dev` and `make prod-up`; the database password and URL are in no source file; `docker-compose.dev.yml`, `docker-compose.yml` (prod) and `Dockerfile.api` added |
 | Slack bot (13 Nov, `8aa2672`) and the weekly Slack directory pull (Phase 2) | Bot built: DM card per task, status moves and comments in its thread, a channel post with a PDF for bulk and standup additions (`server/slack/`, `docs/SLACK_SETUP.md`); not tried against real Slack. The directory pull is not started; data model carries `accepted_at` and comment `source`; until the pull exists the directory loads from a file (`make db-seed`) |
-| Frontend tests | 198 vitest tests on 10 Nov, later (pure code, error boundary, `services/requests.test.ts` pinning every service route, and component tests for every item in `refdocs/checklist.md` 4.2: team components, dialogs, admin screens, task form and sheet, `DatePicker`, `Select`, login page); `make test` also guards the production bundle. Rest of the component tests in progress (`refdocs/checklist.md` 4.2) |
-| Playwright specs | Set up (19 Oct): `make e2e`, two smoke specs (admin creates a team and reads the audit log; manager adds a task and drags it), on a throwaway database; not part of `make test` |
-| What is left | `refdocs/checklist.md` is the working list for the coming days |
+| Frontend and backend tests | `make test` passes: 296 frontend tests, 1171 backend tests and 5 production bundle checks. |
+| Playwright specs | `make e2e` passes all 9 browser checks on a throwaway database, including manager navigation and unread task updates. |
+| What is left | Real Google OAuth and the external standup DB/LLM/Slack integrations still need their credentials and environment for live checks. |
+| Team hierarchy plan | Steps 1–7 and 2b are implemented and checked in `plan/TEAM_HIERARCHY.md`; `make typecheck` and `make e2e` pass. |
+
+## 6 Dec 2026: E2E covers manager navigation and task updates
+
+**Summary.** Fixed the stale manager menu expectation and added browser coverage for opening and reading task updates. This branch starts at the current `dev` commit `8a9564a`, which includes merged PR #6.
+
+**What changed.** `client/e2e/process.spec.ts` now follows the manager's **Manage users** menu and verifies the manager sees only their own NPI team. It also opens a seeded reply update, checks that it routes to `/manager/npi/...`, shows the reply and clears the unread count. `scripts/e2e_seed.py` adds the synthetic activity and notification to the throwaway E2E database.
+
+**Commits.** `152c6e8` updates the E2E navigation expectation and adds task-update coverage. This work-log entry is recorded in its own follow-up commit.
+
+**How it was checked.** `make e2e` passed all 9 browser tests. `make typecheck` and `git diff --check` passed. The E2E run uses a throwaway database and blank Slack tokens.
+
+**What is still open.** PR #7 is open against `dev` and awaiting review. Unrelated local planning files remain untracked and were not included.
+
+## 6 Dec 2026: manager routes, task updates, Slack files and deployment (complete)
+
+**Summary.** Completed the manager workflow and reply-notification work on `feature/reply-notifications`. This branch starts after `8e299d1` (`Walkthrough command captures the complete app`); `origin/dev` has since advanced to `64f8087`, the merge of PR #5, which is not merged into this branch.
+
+**What changed.** `/admin/manageusers` and `/manager/manageusers` provide role-scoped user management. `/admin` and `/manager` routes and task links return users to their authorized team board. Manager task replies and status changes share per-user unread state across the Work Board and Slack Home Updates. Slack task cards provide status changes and a **Go to thread** action; attachments show supported media inline and offer downloads for other files. `make prod-deploy` is available for the production deployment workflow. Task numbers remain workboard-wide. The local ERD at `docs/ERD.html` now has isolated table hover, all related connections, and a spaced color-matched connection key; `.gitignore` keeps it out of Git.
+
+**Commits.** `6c51490` role-based routes and user management; `da755d5` authorized task links; `6c91935` task updates and Slack attachments; `4b0461b` production deployment target; `2ca3686` ignore the local ERD. This entry is recorded in its own follow-up work-log commit.
+
+**How it was checked.** `make test`: 1,530 passed (313 frontend, 1,212 backend, 5 production-bundle checks). `make typecheck` and `git diff --check` passed. The script embedded in `docs/ERD.html` passes `node --check`; `git check-ignore -v docs/ERD.html` confirms the ERD is ignored. The test run covers the tree with all four feature commits; commits were not tested individually.
+
+**What is still open.** The production deployment target was not run, and real Google, Slack and external standup integrations were not exercised. PR #6 was opened and later merged.
+
+## 6 Dec 2026: reply notification database groundwork (in progress)
+
+**Summary.** Started step 2 of `plan/REPLY_NOTIFICATIONS.md` on `feature/reply-notifications`.
+
+**What changed.** Added migration `0017` and the `Notification` model with recipient, task and activity references, per-recipient read state, a unique recipient/activity rule, supported-kind check and bell lookup index. Added migration table coverage and database constraint/default tests. Test data uses synthetic people; the test harness removes OAuth, LLM and Slack credentials and blocks Slack network calls.
+
+**How it was checked.** Not run yet. Per instruction, tests must use no real credentials; the test suite is configured to drop external service credentials, but its database URL still comes from the local test environment.
+
+**Still to do.** Run the migration and database-rule tests in a local test database. No commit or push.
+
+## 6 Dec 2026: reply notification server flow (in progress)
+
+**Summary.** Continued step 3 of `plan/REPLY_NOTIFICATIONS.md` after the user approved proceeding.
+
+**What changed.** Slack-origin assignee comments now create per-recipient notification rows in the same transaction. Added recipient selection, unread-only list/count queries, per-recipient read commands, the authorized Comments-seen endpoint and `unread_replies` on task responses. Added synthetic-data tests and the feature README. Read notifications do not appear in the bell; `read_at` remains for read state.
+
+**How it was checked.** The changed Python files compile, and `git diff --check` passes. Tests were not run. The test setup removes OAuth, LLM and Slack credentials and blocks Slack calls; tests use synthetic people.
+
+**Still to do.** Run steps 2–4 against an isolated local test database. No commit or push.
+
+## 6 Dec 2026: Slack reply notification delivery (in progress)
+
+**Summary.** Started step 4 of `plan/REPLY_NOTIFICATIONS.md` after the user approved proceeding.
+
+**What changed.** Added migration `0018` and a per-notification Slack delivery outbox. Slack Block Kit includes the task number/title, a mention of the replier, reply preview, team, status, due date, and an Open task button using `WORKBOARD_URL`. The Slack comment flow sends after the database commit; failures stay retryable and cannot undo the reply. Added fake-client tests for the link, message and retries.
+
+**How it was checked.** Not run. Tests use fake tokens and fake Slack client methods; they never contact Slack.
+
+**Still to do.** Client bell and task-card dot are now implemented; see the 6 Dec client update below. Tests are not run. No commit or push.
+
+## 6 Dec 2026: reply notification client and recipient scope (in progress)
+
+**Summary.** Completed the client portion and aligned reply recipients to the manager scope the user confirmed.
+
+**What changed.** The shared Work Board header bell lists only the signed-in manager's unread replies, with a team badge and task link. Task cards show that caller's unread marker, and opening Comments clears only that caller's notices. Missing or soft-deleted task links return to the board. Reply DMs and bell rows go to the active team manager and active next-level managers assigned to lead the team; the task creator also gets a copy only when they are an eligible manager. Members, admins, unrelated leads and the replier are excluded. A manager's own reply continues through the ordinary task Slack thread without creating a separate notification.
+
+**How it was checked.** Not run. The test cases use synthetic directory data and fake Slack clients; no real credentials are needed. The user will try the client flow after reviewing it.
+
+**Still to do.** Apply migrations in the development database and exercise the Slack DM and client flow after the user is ready. No commit or push.
+
+## 6 Dec 2026: manager task Updates in Slack Home (in progress)
+
+**Summary.** Expanded reply notifications to task status changes and added the manager-only **Updates** button to the bot Home tab.
+
+**What changed.** Added notification kind `status` and migration `0019`; Work Board and Slack status moves create manager/lead-scoped unread records in the activity transaction. Slack DMs show the actor and status transition. The bot Home tab has an **Updates** button beside the task filters. Its list includes replies and status changes, including Done tasks, with **Open task** and **Mark as read** actions. Reads commit `read_at` before an item disappears; Work Board reads refresh the Home tab. Members keep the existing task DM thread and do not see the manager Updates button. Unread queries recheck current team scope.
+
+**How it was checked.** Not run. New cases use synthetic people and a fake Slack client. A module import check passed with a synthetic SQLite URL after correcting the Home-module import reported during local startup.
+
+**Still to do.** Finish static checks and client/server test updates, then run the full suite with fake credentials, commit and open a PR as requested. No real Slack notification has been sent.
+
+## 5 Dec 2026: soft-remove next-level managers (in progress)
+
+**Summary.** Admins can soft-remove a next-level manager without demoting them or erasing their task history. Open tasks assigned to an inactive person show in Needs reassignment. A next-level manager must lead at least one team.
+
+**What changed.** Added `people.is_deleted` and `deleted_at` with migration `0016`; added an admin-only `DELETE /people/{id}?reason=` service and endpoint with audit action `person.remove`; removal ends active team-lead assignments, marks the person inactive, and expires their sessions while keeping their role and row. Directory search hides removed people, authentication rejects them, and Slack sync may restore the person and their previous leads. A manager promoted to next-level begins leading their former team; a teamless admin choosing next-level must choose a first team. The admin trash action opens a confirmation requiring an audit reason. Added backend, client request, panel and audit-text tests; updated identity/admin docs.
+
+**How it was checked.** The targeted panel and client request tests passed (36 tests). Ten affected backend tests passed, including removal, login refusal, Slack restoration, lead minimum and role promotion. The full backend suite was not rerun after the final fixes. No browser review yet.
+
+**Not done or not verified.** Reply notifications in `plan/REPLY_NOTIFICATIONS.md` are still pending: notification storage/recipient logic, API/read state, Slack DMs and the client bell. The manager-removal flow has not had a browser review. No commit or push.
+
+## 5 Dec 2026: reply notification route groundwork (in progress)
+
+**Summary.** Started step 1 of `plan/REPLY_NOTIFICATIONS.md` on `feature/reply-notifications`, stacked on `team-hierarchy`. This is route and Manage users groundwork; reply notifications are not implemented yet.
+
+**What changed.** Added the `/admin` and `/manager` route layouts and role guards, task deep-link routing with team-slug correction, local-only `?next=` login return, once-per-session `/me` caching, and route-based task panel state. Next-level managers can select a led team in Manage users; this also fixes the null-team render crash by passing the selected team into `TeamMembersPanel`. Updated the route and feature docs.
+
+**How it was checked.** `make typecheck` passed. Seven targeted client test files passed (67 tests), covering login return paths, route role checks, `/me` cache reuse, selected lead team rendering, board route state, admin screens, and task mapping. `git diff --check` passed.
+
+**Not done or not verified.** No browser review yet. No notification migration, notification API, Slack DM, bell, unread state, or task-card dot. No commit or push.
+
+## 5 Dec 2026: document walkthrough command
+
+**Summary.** Added a `make walkthrough` help entry for recording screenshots and a captioned video.
+
+**What changed.** `Makefile` lists `walkthrough` as a phony target and describes its intended use in `make help`.
+
+**Commits.** `951efd0` Document walkthrough make command. This branch starts after `7b1c2bd` (`origin/main`).
+
+**How it was checked.** `git diff --check` passed before commit. No tests were run.
+
+**Still to do.** This checkout has no walkthrough rule or runner, so `make walkthrough` is documented but cannot run. The walkthrough tooling is not included in this PR.
 
 ## Switch the frontend to the real API: steps
 
@@ -61,6 +169,28 @@ One part at a time; each part ends with `make typecheck`, `make test` and, once 
 - **Person:** a people-directory entry (name, email, Slack ID). Never signs in; an assignee.
 - **Team:** one manager, a set of people, one board.
 - **Needs a new owner:** an open task whose assignee is inactive or no longer on the team.
+
+## 5 Dec 2026: team hierarchy client and verification
+
+**Summary.** Completed the client and documentation steps in `plan/TEAM_HIERARCHY.md`. Manage has Teams, Users and Audit log tabs; admins and next-level managers can work with their authorized teams and suggestions. The board and Suggestions team selector share the current team choice. Suggestion reruns account for earlier pending, rejected and accepted work, and old-cycle cards clear after newer standups or a successful current-week sync.
+
+**What changed.** Updated the hierarchy client flows, role and team API integration, suggestion lifecycle and prompt safeguards, corresponding unit and browser tests, server/client feature guides, `CLAUDE.md`, and the plan. Historical entries below record earlier state at the time they were written.
+
+**How it was checked.** `make test`: 296 frontend, 1171 backend and 5 production bundle checks passed. `make typecheck` passed. `make e2e`: all 8 Playwright checks passed. `git diff --check` passed.
+
+**Commits.** `d1288e4` Implement team hierarchy backend access; `f9f708c` Add team hierarchy client workflows. The plan and this record are committed separately as documentation.
+
+**Still to do.** Live Google OAuth and integrations with the external standup database, model provider and Slack need their production settings. The implementation commits are listed above; no PR has been created.
+
+## 5 Dec 2026: team slug rule
+
+**Summary.** Step 2b of `plan/TEAM_HIERARCHY.md` is implemented in the current working tree. No commit was made.
+
+**What changed.** Migration `0015` backfills canonical slugs and creates a partial unique index for live teams. Team creation and rename use the client-compatible slug rule, reject duplicate slugs and reserve `manageusers` and `suggestions`. Added service, database and migration coverage; updated the team API and identity docs.
+
+**How it was checked.** `make server-test`: 1152 passed, 0 failed. `git diff --check` printed nothing.
+
+**Not done or not verified.** Migration `0015` has not been applied to a production database. No commit was made. Other team hierarchy steps 4–7 remain open.
 
 ## 3 Dec 2026: rename a team, shorter standup suggestions
 

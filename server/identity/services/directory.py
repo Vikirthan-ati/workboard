@@ -11,7 +11,7 @@ def search_people(
 
     Active people only. `unassigned` keeps those on no team; `admins` keeps those with admin access (on a team or not).
     The caller validates limit and offset (see the router)."""
-    filters = [Person.active.is_(True)]
+    filters = [Person.active.is_(True), Person.is_deleted.is_(False)]
     if unassigned:
         filters += [Person.team_id.is_(None), Person.role == ROLE_MEMBER]
     if admins:

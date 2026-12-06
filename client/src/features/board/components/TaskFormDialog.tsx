@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../../app/components/ui/button';
 import { DatePicker } from '../../../app/components/ui/date-picker';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../../app/components/ui/dialog';
@@ -18,6 +18,10 @@ interface Props {
   task?: Task;
   /** Preselect the assignee when creating from a team view. */
   defaultAssigneeId?: string | null;
+  /** Team members from the selected board. Admins and next-level managers do not have a personal team list. */
+  assignable?: PersonSummary[];
+  /** Set only on a selected team board; create requests target this team. */
+  teamId?: string;
   onClose: (saved?: Task) => void;
 }
 
@@ -27,7 +31,7 @@ const NO_SUPPORT = 'none'; // Select items cannot have an empty value
 const Required = () => <><span aria-hidden className="text-danger"> *</span><span className="sr-only"> (required)</span></>;
 
 /** Create / edit. The assignee is always someone on the manager's team. */
-export function TaskFormDialog({ open, me, task, defaultAssigneeId, onClose }: Props) {
+export function TaskFormDialog({ open, me, task, defaultAssigneeId, assignable = me.assignable, teamId, onClose }: Props) {
   const create = useCreateTask();
   const update = useUpdateTask();
   const [f, setF] = useState(EMPTY);
@@ -35,6 +39,8 @@ export function TaskFormDialog({ open, me, task, defaultAssigneeId, onClose }: P
   // Support is anyone active in the directory, so it is searched on the server as you type.
   const [support, setSupport] = useState<PersonSummary | null>(null);
   const [q, setQ] = useState('');
+  const assignableRef = useRef(assignable);
+  assignableRef.current = assignable;
   const people = usePeopleSearch(open, q);
 
   useEffect(() => {
@@ -42,12 +48,13 @@ export function TaskFormDialog({ open, me, task, defaultAssigneeId, onClose }: P
     setError('');
     setQ('');
     setSupport(task?.support ?? null);
+    const currentAssignable = assignableRef.current;
     setF(
       task
         ? { title: task.title, description: task.description, priority: task.priority, dueAt: task.dueAt ?? '', assigneeId: task.assignee.id, project: task.project ?? '' }
-        : { ...EMPTY, assigneeId: me.assignable.some((p) => p.id === defaultAssigneeId) ? defaultAssigneeId! : me.assignable[0]?.id ?? '' },
+        : { ...EMPTY, assigneeId: currentAssignable.some((p) => p.id === defaultAssigneeId) ? defaultAssigneeId! : currentAssignable[0]?.id ?? '' },
     );
-  }, [open, task, me, defaultAssigneeId]);
+  }, [open, task, me, defaultAssigneeId, teamId]);
 
   const canPickAssignee = !task || task.actions.canChangeAssignee;
   const busy = create.isPending || update.isPending;
@@ -59,7 +66,7 @@ export function TaskFormDialog({ open, me, task, defaultAssigneeId, onClose }: P
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!ready) return;
-    const input: TaskInput = { title: f.title.trim(), description: f.description, priority: f.priority, dueAt: f.dueAt || null, assigneeId: f.assigneeId, supportId: support?.id ?? null, project: f.project.trim() || null };
+    const input: TaskInput = { title: f.title.trim(), description: f.description, priority: f.priority, dueAt: f.dueAt || null, assigneeId: f.assigneeId, teamId, supportId: support?.id ?? null, project: f.project.trim() || null };
     const done = { onSuccess: (t: Task) => onClose(t), onError: (err: unknown) => setError(errorMessage(err)) };
     if (task) update.mutate({ id: task.id, patch: canPickAssignee ? input : { ...input, assigneeId: undefined } }, done);
     else create.mutate(input, done);
@@ -92,7 +99,7 @@ export function TaskFormDialog({ open, me, task, defaultAssigneeId, onClose }: P
                 <Select value={f.assigneeId} onValueChange={(v) => set('assigneeId', v)}>
                   <SelectTrigger id="task-assignee" className="mt-2"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {me.assignable.map((p) => <SelectItem key={p.id} value={p.id}>{p.displayName}</SelectItem>)}
+                    {assignable.map((p) => <SelectItem key={p.id} value={p.id}>{p.displayName}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>

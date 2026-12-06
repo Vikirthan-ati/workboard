@@ -6,7 +6,7 @@ import pytest
 
 from core.exceptions import AppError
 from models import Task
-from tasks.services import queries
+from tasks.services import commands, queries
 from tests.conftest import make_team
 
 DUE = (date.today() + timedelta(days=30)).isoformat()  # a due date can never be in the past, so it moves with the clock
@@ -56,15 +56,29 @@ def test_the_board_lists_the_teams_cards_with_people_and_counts(directory, npi):
     assert result["stats"] == {"todo": 2, "in_progress": 0, "blocked": 0, "overdue": 0, "done": 0}
 
 
-def test_an_admin_reads_any_board_and_may_only_comment(directory, admin, npi):
+def test_an_admin_reads_any_board_and_acts_on_it(directory, admin, npi):
     task = create(directory, npi)
 
     result = board(directory, admin, f"?team={npi['team']['id']}")
 
-    assert result["read_only"] is True
+    assert result["read_only"] is False
     [card] = result["tasks"]
-    assert card["actions"] == {"can_edit": False, "can_delete": False, "can_change_assignee": False, "can_comment": True, "transitions": []}  # commenting is the one thing an admin may do
+    assert card["actions"]["can_edit"] and card["actions"]["can_delete"] and card["actions"]["can_comment"]
+    assert card["actions"]["transitions"]
     assert directory.call(admin, "GET", f"/tasks/{task['id']}").status_code == 200
+
+
+def test_a_lead_can_read_and_act_on_a_led_team_board(directory, admin, db, npi):
+    task = create(directory, npi)
+    lead = directory.person("Nel", role="next_level")
+    res = directory.call(admin, "PUT", f"/people/{lead.id}/leads", json={"team_ids": [npi["team"]["id"]]})
+    assert res.status_code == 200
+
+    result = board(directory, lead, f"?team={npi['team']['id']}")
+
+    assert result["read_only"] is False
+    assert result["tasks"][0]["id"] == task["id"]
+    assert result["tasks"][0]["actions"]["can_edit"] is True
 
 
 def test_an_admin_with_no_team_must_choose_one_and_a_manager_cannot_peek(directory, admin, npi):
@@ -201,6 +215,35 @@ def test_the_cards_kept_by_a_column_limit_are_the_most_recently_changed(director
 
     assert [t["title"] for t in result["tasks"] if t["status"] == "todo"] == ["T0 touched", "T3"]  # the two newest changes, not the two oldest
     assert result["column_totals"]["todo"] == 4
+
+
+def test_unread_reply_is_promoted_before_column_limit_while_done_stays_recent(db, directory, npi):
+    todos = [create(directory, npi, title=f"Open {n}") for n in range(4)]
+    done_old = create(directory, npi, title="Done older")
+    done_new = create(directory, npi, title="Done newer")
+
+    commands.add_comment_as_assignee(
+        db, npi["ravi"], uuid.UUID(todos[0]["id"]), uuid.uuid4(), "Unseen reply", source="slack",
+    )
+    old = datetime.now(timezone.utc) - timedelta(days=1)
+    stored_unread = db.get(Task, uuid.UUID(todos[0]["id"]))
+    stored_unread.updated_at = old  # the unread marker wins even if newer ordinary tasks exist
+
+    closed_at = datetime.now(timezone.utc)
+    for task_data, updated_at in ((done_old, old), (done_new, closed_at)):
+        task = db.get(Task, uuid.UUID(task_data["id"]))
+        task.status = "done"
+        task.closed_at = updated_at
+        task.updated_at = updated_at
+    db.commit()
+
+    result = board(directory, npi["asha"], "?limit=2")
+    todo_cards = [task for task in result["tasks"] if task["status"] == "todo"]
+    done_cards = [task for task in result["tasks"] if task["status"] == "done"]
+
+    assert [task["title"] for task in todo_cards] == ["Open 0", "Open 3"]
+    assert todo_cards[0]["unread_updates"] is True
+    assert [task["title"] for task in done_cards] == ["Done newer", "Done older"]
 
 
 def test_limit_caps_each_column_and_show_loads_more_of_one(directory, npi):

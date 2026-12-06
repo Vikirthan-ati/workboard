@@ -47,7 +47,7 @@ def record_reassignment(db: Session, task: Task, new_assignee: Person, actor: Pe
         db.add(SlackDm(task_id=task.id, person_id=new_assignee.id, reassigned_by=actor.id))
 
 
-def thread_entries(db: Session, task: Task, *, limit: int, you: uuid.UUID, kinds: tuple[str, ...] | None = None) -> tuple[list[tuple], int]:
+def thread_entries(db: Session, task: Task, *, limit: int | None, you: uuid.UUID, kinds: tuple[str, ...] | None = None) -> tuple[list[tuple], int]:
     """The newest `limit` timeline entries of the task, oldest first, as the lines a thread shows, and how many older ones are
     left out. Each is (who, role, kind, field, old, new, note, source, when). The role is relative to `you`, the person the
     thread is for: "you", "manager", "admin", or "previous assignee" for anyone else who acted on it."""
@@ -69,7 +69,12 @@ def thread_entries(db: Session, task: Task, *, limit: int, you: uuid.UUID, kinds
         return "admin" if getattr(people.get(actor_id), "is_admin", False) else "previous assignee"
 
     lines = [
-        (people[e.actor_id].name if e.actor_id in people else "Someone", role(e.actor_id), e.kind, e.field, e.old_value, e.new_value, e.note, e.source, e.created_at)
+        (
+            people[e.actor_id].name if e.actor_id in people else "Someone", role(e.actor_id), e.kind, e.field,
+            e.old_value, e.new_value,
+            e.note or ("Media: " + ", ".join(file.name for file in e.attachments) if e.attachments else None),
+            e.source, e.created_at,
+        )
         for e in entries
     ]
     return lines, max(0, total - len(entries))
@@ -100,7 +105,8 @@ def _send(db: Session, row: SlackDm, token: str) -> None:
         row.status, row.last_error = "failed", "The task or its assignee is gone."
         db.commit()
         return
-    text, card = blocks.card(task, person, _reviewer_note(db, task))
+    creator = db.get(Person, task.creator_id) if task.creator_id else None
+    text, card = blocks.card(task, person, _reviewer_note(db, task), creator)
     try:
         channel = client.open_dm(token, person.slack_user_id)
         ts = client.post_message(token, channel, text, card, color=blocks.card_color(task))
@@ -115,8 +121,26 @@ def _send(db: Session, row: SlackDm, token: str) -> None:
     row.dm_channel, row.message_ts, row.status, row.last_error = channel, ts, "sent", None
     row.sent_at = datetime.now(timezone.utc)
     db.commit()
+    _post_update_prompt(db, row, task, token)
     if row.reassigned_by is not None:
         _post_handover(db, row, task, token)
+
+
+def _post_update_prompt(db: Session, row: SlackDm, task: Task, token: str) -> None:
+    """Start the task thread with a short prompt for keeping updates together."""
+    text = f"Please post your updates on this thread for task {task.number}"
+    try:
+        ts = client.post_message(
+            token,
+            row.dm_channel,
+            text,
+            [{"type": "section", "text": {"type": "plain_text", "text": text}}],
+            thread_ts=row.message_ts,
+        )
+        db.add(SlackDmMessage(dm_id=row.id, ts=ts))
+        db.commit()
+    except Exception:  # noqa: BLE001 - the prompt must not affect task creation or card delivery
+        logger.exception("Posting the update prompt for task %s failed", row.task_id)
 
 
 def _post_handover(db: Session, row: SlackDm, task: Task, token: str) -> None:
@@ -126,7 +150,7 @@ def _post_handover(db: Session, row: SlackDm, task: Task, token: str) -> None:
     entries, hidden = thread_entries(db, task, limit=HANDOVER_ENTRIES, you=row.person_id, kinds=("comment", "status", "reassign"))
     text, card = blocks.handover(by.name if by else "Your manager", entries, hidden)
     try:
-        ts = client.post_message(token, row.dm_channel, text, card, thread_ts=row.message_ts, color=blocks.MANAGER_BAR)
+        ts = client.post_message(token, row.dm_channel, text, card, thread_ts=row.message_ts)
     except client.SlackError as err:
         logger.warning("Slack did not take the hand-over message for task %s: %s", task.id, err)
         return
@@ -151,7 +175,7 @@ def _reviewer_note(db: Session, task: Task) -> tuple[str, str] | None:
 
 
 def refresh_card(task_id: uuid.UUID) -> None:
-    """Redraw the task's DM card from its current state (buttons and status), after a change on either side. Never raises."""
+    """Redraw the colored task card after a task change. Never raises."""
     settings = get_settings()
     if not settings.slack_configured:
         return
@@ -162,10 +186,40 @@ def refresh_card(task_id: uuid.UUID) -> None:
             person = db.get(Person, row.person_id) if row and row.person_id else None
             if row is None or task is None or person is None or not row.dm_channel or not row.message_ts:
                 return
-            text, card = blocks.card(task, person, _reviewer_note(db, task))
+            creator = db.get(Person, task.creator_id) if task.creator_id else None
+            text, card = blocks.card(task, person, _reviewer_note(db, task), creator)
             client.update_message(settings.slack_bot_token, row.dm_channel, row.message_ts, text, card, color=blocks.card_color(task))
     except Exception:  # noqa: BLE001
         logger.exception("Refreshing the DM card for task %s failed", task_id)
+
+
+def post_thread_notice(channel: str, root_ts: str, text: str) -> None:
+    """Post and track a bot notice in an active task thread, such as a rejected overlong reply."""
+    settings = get_settings()
+    if not settings.slack_configured:
+        return
+    try:
+        with SessionLocal() as db:
+            row = db.scalar(
+                select(SlackDm).join(Task, Task.id == SlackDm.task_id).where(
+                    SlackDm.dm_channel == channel,
+                    SlackDm.message_ts == root_ts,
+                    SlackDm.status == "sent",
+                    SlackDm.replaced_at.is_(None),
+                    Task.is_deleted.is_(False),
+                )
+            )
+            if row is None:
+                return
+            ts = client.post_message(
+                settings.slack_bot_token, channel, text,
+                [{"type": "section", "text": {"type": "plain_text", "text": text[:2900]}}],
+                thread_ts=root_ts,
+            )
+            db.add(SlackDmMessage(dm_id=row.id, ts=ts))
+            db.commit()
+    except Exception:  # noqa: BLE001
+        logger.exception("Posting a notice in task thread %s failed", root_ts)
 
 
 def removal_plan(db: Session, task_id: uuid.UUID) -> tuple[list[tuple[str, str]], str | None]:
@@ -244,15 +298,25 @@ def close_replaced(task_id: uuid.UUID) -> None:
             if row is None or task is None or not row.dm_channel or not row.message_ts:
                 return
             now_has = db.get(Person, task.assignee_id) if task.assignee_id else None
-            text, card = blocks.reassigned_card(task, now_has.name if now_has else "someone else")
+            old_assignee = db.get(Person, row.person_id) if row.person_id else None
+            new_name = now_has.name if now_has else "someone else"
+            text, card = blocks.reassigned_card(task, new_name, old_assignee.name if old_assignee else None)
             client.update_message(settings.slack_bot_token, row.dm_channel, row.message_ts, text, card, color=blocks.card_color(task))
+            if old_assignee:
+                notice_text, notice_blocks = blocks.reassignment_notice(task, old_assignee.name, new_name)
+                ts = client.post_message(
+                    settings.slack_bot_token, row.dm_channel, notice_text, notice_blocks,
+                    thread_ts=row.message_ts,
+                )
+                db.add(SlackDmMessage(dm_id=row.id, ts=ts))
+                db.commit()
     except Exception:  # noqa: BLE001
         logger.exception("Closing the old DM card of task %s failed", task_id)
 
 
-def _post_in_thread(task_id: uuid.UUID, text: str, card: list[dict], color: str) -> None:
-    """Post a message in the task's DM thread (under its card) as the bot, with a side bar, and remember its ts so the whole
-    thread can be removed later. Does nothing if the task has no sent card. Never raises."""
+def _post_in_thread(task_id: uuid.UUID, text: str, card: list[dict]) -> None:
+    """Post a message in the task's DM thread and remember its ts so the whole thread can be removed later. Does nothing if
+    the task has no sent card. Never raises."""
     settings = get_settings()
     if not settings.slack_configured:
         return
@@ -261,7 +325,7 @@ def _post_in_thread(task_id: uuid.UUID, text: str, card: list[dict], color: str)
             row = db.scalar(select(SlackDm).where(SlackDm.task_id == task_id, SlackDm.status == "sent", SlackDm.replaced_at.is_(None)))
             if row is None or not row.dm_channel or not row.message_ts:
                 return
-            ts = client.post_message(settings.slack_bot_token, row.dm_channel, text, card, thread_ts=row.message_ts, color=color)
+            ts = client.post_message(settings.slack_bot_token, row.dm_channel, text, card, thread_ts=row.message_ts)
             db.add(SlackDmMessage(dm_id=row.id, ts=ts))
             db.commit()
     except Exception:  # noqa: BLE001
@@ -269,8 +333,8 @@ def _post_in_thread(task_id: uuid.UUID, text: str, card: list[dict], color: str)
 
 
 def post_comment(task_id: uuid.UUID, author: str, role: str, text: str) -> None:
-    """A comment in the task's DM thread, with the bar for its side (teal for the manager, grey for the assignee's own)."""
-    _post_in_thread(task_id, *blocks.comment_line(author, role, text), color=blocks.comment_color(role))
+    """A comment in the task's DM thread."""
+    _post_in_thread(task_id, *blocks.comment_line(author, role, text))
 
 
 def post_move(task_id: uuid.UUID, actor_id: uuid.UUID, to: str, note: str | None) -> None:
@@ -288,12 +352,12 @@ def post_move(task_id: uuid.UUID, actor_id: uuid.UUID, to: str, note: str | None
     except Exception:  # noqa: BLE001
         logger.exception("Reading the move of task %s for the DM thread failed", task_id)
         return
-    _post_in_thread(task_id, *blocks.move_line(name, role, to, reason), color=blocks.comment_color(role))
+    _post_in_thread(task_id, *blocks.move_line(name, role, to, reason))
 
 
 def post_manager_comment(task_id: uuid.UUID, entry_id: uuid.UUID) -> None:
-    """Show a comment made on the board in the assignee's DM thread, with the manager's bar. Comments that came from Slack are
-    already there, so only board comments are posted."""
+    """Show a comment made on the board in the assignee's DM thread. Comments that came from Slack are already there, so only
+    board comments are posted."""
     try:
         with SessionLocal() as db:
             entry = db.get(TaskActivity, entry_id)

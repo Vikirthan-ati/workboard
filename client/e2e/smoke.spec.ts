@@ -14,8 +14,8 @@ test('admin creates a team and finds the change in the audit log', async ({ page
   await signIn(page, 'admin@atimotors.com');
 
   await page.getByRole('button', { name: /Admin/ }).first().click(); // the avatar menu
-  await page.getByRole('menuitem', { name: 'Teams' }).click();
-  await expect(page.getByRole('heading', { name: 'Teams' })).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Manage' }).click();
+  await expect(page.getByRole('heading', { name: 'Manage' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Create team' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Create a team' });

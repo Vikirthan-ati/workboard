@@ -11,12 +11,12 @@ from dataclasses import dataclass
 from datetime import date
 from typing import get_args
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from core.exceptions import AppError
 from identity.services.lookup import get_team
-from models import Person, Task, TaskActivity, Team
+from models import ROLE_MANAGER, ROLE_NEXT_LEVEL, Notification, Person, Task, TaskActivity, Team, TeamLead
 from security import authorization
 from tasks import rules, schemas
 from tasks.services.lookup import get_task_and_team
@@ -32,17 +32,25 @@ class _Context:
 
     people: dict[uuid.UUID, Person]
     last_status: dict[uuid.UUID, TaskActivity]  # task id -> its latest status move
+    unread_updates: set[uuid.UUID]
 
 
 # ---- which team ----
 
 def resolve_board_team(db: Session, actor: Person, team_id: uuid.UUID | None) -> Team:
-    """A manager gets their own team and is refused another; an admin may ask for any team, else gets the one they run."""
+    """Resolve the requested team after enforcing the shared manager, lead or admin access rule."""
     own = db.scalar(select(Team).where(Team.manager_id == actor.id))
     if team_id is None or (own is not None and team_id == own.id):
         if own is not None:
             return own
         if authorization.is_admin(actor):
+            raise AppError("choose_team", "Choose a team to look at.", 400)
+        if actor.lead_team_ids:
+            led = list(db.scalars(
+                select(Team).where(Team.id.in_(actor.lead_team_ids)).order_by(Team.name, Team.id)
+            ))
+            if len(led) == 1:
+                return led[0]
             raise AppError("choose_team", "Choose a team to look at.", 400)
         raise AppError("no_team", "You are not on any team yet. Ask an admin to add you to one.", 403)
     team = get_team(db, team_id)
@@ -55,7 +63,7 @@ def resolve_board_team(db: Session, actor: Person, team_id: uuid.UUID | None) ->
 def get_task(db: Session, actor: Person, task_id: uuid.UUID, today: date | None = None) -> schemas.TaskResponse:
     task, team = get_task_and_team(db, task_id)
     authorization.require_view_team(actor, team)
-    context = _load(db, [task])
+    context = _load(db, [task], recipient_id=actor.id)
     return _task_response(task, team, actor, context, today or _today())
 
 
@@ -63,7 +71,7 @@ def get_task_detail(db: Session, actor: Person, task_id: uuid.UUID, today: date 
     task, team = get_task_and_team(db, task_id)
     authorization.require_view_team(actor, team)
     entries = list(db.scalars(select(TaskActivity).where(TaskActivity.task_id == task.id).order_by(TaskActivity.created_at, TaskActivity.id)))
-    context = _load(db, [task], extra_people=[e.actor_id for e in entries])
+    context = _load(db, [task], recipient_id=actor.id, extra_people=[e.actor_id for e in entries])
     return schemas.TaskDetail(
         task=_task_response(task, team, actor, context, today or _today()),
         timeline=[_activity_response(e, task, context) for e in entries],
@@ -76,7 +84,7 @@ def get_activity(db: Session, actor: Person, entry_id: uuid.UUID) -> schemas.Act
         raise AppError("activity_not_found", "That timeline entry does not exist.", 404)
     task, team = get_task_and_team(db, entry.task_id)
     authorization.require_view_team(actor, team)
-    return _activity_response(entry, task, _load(db, [task], extra_people=[entry.actor_id]))
+    return _activity_response(entry, task, _load(db, [task], recipient_id=actor.id, extra_people=[entry.actor_id]))
 
 
 # ---- the board ----
@@ -121,7 +129,7 @@ def get_board(
     visible += db.scalars(
         select(Task).where(Task.team_id == team.id, Task.status == "done").order_by(Task.closed_at.desc(), Task.id)
     )
-    context = _load(db, visible)
+    context = _load(db, visible, recipient_id=actor.id)
 
     def assignee(task: Task) -> Person | None:
         return context.people.get(task.assignee_id)  # None when unassigned
@@ -135,7 +143,10 @@ def get_board(
         "blocked": lambda t: t.status == "blocked",
         "needs_review": lambda t: t.status == "review",
     }
-    shown = _by_recency([t for t in in_view if all(matches[f](t) for f in filters)])
+    shown = _by_recency(
+        [t for t in in_view if all(matches[f](t) for f in filters)],
+        context.unread_updates,
+    )
     column_totals = {s: sum(t.status == s for t in shown) for s in STATUSES}
     if limit is not None:
         sent = dict.fromkeys(STATUSES, 0)
@@ -169,11 +180,17 @@ def get_board(
     )
 
 
-def _by_recency(tasks: list[Task]) -> list[Task]:
-    """Most recently changed first, in every column (a move, an edit, a reassignment or a comment all count). The list
-    holds all columns together; the client splits it by status and keeps this order inside each. Cards changed at the
-    same moment keep the order they came in."""
-    return sorted(tasks, key=lambda t: t.updated_at, reverse=True)
+def _by_recency(tasks: list[Task], unread_updates: set[uuid.UUID]) -> list[Task]:
+    """Unread updates lead in open columns; within that group, newest activity comes first.
+
+    Done remains ordered by most recent activity. This runs before per-column pagination so an unread task below the
+    initial page still rises to the top of its column. The client groups this shared ordering by status.
+    """
+    return sorted(
+        tasks,
+        key=lambda task: (task.status != "done" and task.id in unread_updates, task.updated_at),
+        reverse=True,
+    )
 
 
 def _parse_show(show: list[str]) -> dict[str, int]:
@@ -198,7 +215,13 @@ def _summary(person: Person | None) -> schemas.PersonSummary | None:
     return schemas.PersonSummary(id=person.id, name=person.name, email=person.email, active=person.active)
 
 
-def _load(db: Session, tasks: list[Task], extra_people: list[uuid.UUID | None] | None = None) -> _Context:
+def _load(
+    db: Session,
+    tasks: list[Task],
+    *,
+    recipient_id: uuid.UUID | None = None,
+    extra_people: list[uuid.UUID | None] | None = None,
+) -> _Context:
     ids = [t.id for t in tasks]
     status_moves = db.scalars(
         select(TaskActivity)
@@ -210,7 +233,31 @@ def _load(db: Session, tasks: list[Task], extra_people: list[uuid.UUID | None] |
     people_ids |= {m.actor_id for m in last_status.values() if m.actor_id}
     people_ids |= {pid for pid in (extra_people or []) if pid}
     people = {p.id: p for p in db.scalars(select(Person).where(Person.id.in_(people_ids)))}
-    return _Context(people=people, last_status=last_status)
+    unread_updates = set(db.scalars(
+        select(Notification.task_id)
+        .join(Task, Task.id == Notification.task_id)
+        .join(Team, Team.id == Task.team_id)
+        .join(Person, Person.id == Notification.recipient_id)
+        .where(
+            Notification.recipient_id == recipient_id,
+            Notification.task_id.in_(ids),
+            Notification.read_at.is_(None),
+            Team.is_deleted.is_(False),
+            Task.is_deleted.is_(False),
+            Person.active.is_(True),
+            Person.is_deleted.is_(False),
+            Person.role.in_((ROLE_MANAGER, ROLE_NEXT_LEVEL)),
+            or_(
+                Team.manager_id == recipient_id,
+                select(TeamLead.person_id).where(
+                    TeamLead.person_id == recipient_id,
+                    TeamLead.team_id == Team.id,
+                    TeamLead.is_deleted.is_(False),
+                ).exists(),
+            ),
+        )
+    )) if recipient_id is not None and ids else set()
+    return _Context(people=people, last_status=last_status, unread_updates=unread_updates)
 
 
 def _latest_reason(task: Task, context: _Context) -> schemas.LatestReason | None:
@@ -265,6 +312,7 @@ def _task_response(task: Task, team: Team, actor: Person, context: _Context, tod
         overdue=rules.is_overdue(task, today),
         due_soon=rules.is_due_soon(task, today),
         needs_reassignment=rules.needs_reassignment(task, assignee),
+        unread_updates=task.id in context.unread_updates,
         returned=reason is not None and reason.kind == "sent_back",
         latest_reason=reason,
         actions=_actions(actor, team, task),
@@ -284,4 +332,11 @@ def _activity_response(entry: TaskActivity, task: Task, context: _Context) -> sc
         new_value=entry.new_value,
         note=entry.note,
         created_at=entry.created_at,
+        attachments=[schemas.ActivityAttachmentResponse(
+            id=file.id,
+            name=file.name,
+            mimetype=file.mimetype,
+            permalink=file.permalink,
+            preview_url=f"/tasks/{task.id}/activities/{entry.id}/attachments/{file.id}/content",
+        ) for file in entry.attachments],
     )

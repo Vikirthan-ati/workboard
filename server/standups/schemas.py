@@ -69,11 +69,20 @@ class PersonSuggestionsResponse(BaseModel):
 
 
 class SuggestionsPageResponse(BaseModel):
-    standup_channel_id: str | None
     last_synced_at: datetime | None
-    # Why the standup posts could not be shown: "not_configured", "unreadable" or "channel_empty"; null when posts were found.
+    # Why the standup posts could not be shown: "not_configured", "unreadable" or "no_posts"; null when posts were found.
     standup_problem: str | None
     people: list[PersonSuggestionsResponse]
+
+
+class TeamSuggestionsPageResponse(SuggestionsPageResponse):
+    team_id: uuid.UUID
+    team_name: str
+
+
+class MultiTeamSuggestionsResponse(BaseModel):
+    """Suggestions pages for one team or every team the caller manages or leads."""
+    teams: list[TeamSuggestionsPageResponse]
 
 
 class SuggestionEdit(BaseModel):

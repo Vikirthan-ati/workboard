@@ -5,10 +5,10 @@ Every refusal is asserted by constraint name, so a test cannot pass because of s
 import itertools
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 
-from models import AccessAuditLog, Person, Task, TaskActivity, Team
+from models import AccessAuditLog, Notification, Person, SlackNotificationDm, Task, TaskActivity, Team, TeamLead
 
 _counter = itertools.count(1)
 
@@ -44,6 +44,16 @@ def test_team_names_are_unique_ignoring_case(db):
     refused(db, "uq_teams_name_lower", Team(name="npi"))
 
 
+def test_team_slugs_are_unique_and_a_deleted_slug_can_be_reused(db):
+    db.add(Team(name="A B"))
+    db.commit()
+
+    refused(db, "uq_teams_slug", Team(name="A-B"))
+    db.execute(text("UPDATE teams SET is_deleted = true, deleted_at = now() WHERE name = 'A B'"))
+    db.add(Team(name="A-B"))
+    db.commit()
+
+
 def test_a_person_cannot_manage_two_teams(db):
     manager = make_person()
     db.add(manager)
@@ -51,7 +61,128 @@ def test_a_person_cannot_manage_two_teams(db):
     db.add(Team(name="NPI", manager_id=manager.id))
     db.commit()
 
-    refused(db, "teams_manager_id_key", Team(name="QA", manager_id=manager.id))
+    refused(db, "uq_teams_manager_id", Team(name="QA", manager_id=manager.id))
+
+
+def test_a_deleted_team_frees_its_name_and_its_manager(db):
+    manager = make_person()
+    db.add(manager)
+    db.commit()
+    db.add(Team(name="NPI", manager_id=manager.id, is_deleted=True, deleted_at=func.now()))
+    db.commit()
+
+    db.add(Team(name="npi", manager_id=manager.id))
+    db.commit()
+
+
+def test_a_team_lead_row_is_unique_per_person_and_team(db):
+    lead = make_person(role="next_level")
+    team = Team(name="NPI")
+    db.add_all([lead, team])
+    db.commit()
+    db.add(TeamLead(person_id=lead.id, team_id=team.id))
+    db.commit()
+
+    refused(db, "team_leads_pkey", TeamLead(person_id=lead.id, team_id=team.id))
+
+
+def test_a_recipient_gets_at_most_one_notification_per_activity(db):
+    task, person = make_task(db)
+    activity = TaskActivity(task_id=task.id, actor_id=person.id, kind="comment", source="slack", note="Reply")
+    db.add(activity)
+    db.commit()
+
+    db.add(Notification(recipient_id=person.id, task_id=task.id, activity_id=activity.id, kind="reply"))
+    db.commit()
+    refused(db, "uq_notifications_recipient_activity", Notification(
+        recipient_id=person.id, task_id=task.id, activity_id=activity.id, kind="reply"
+    ))
+
+
+def test_notifications_require_a_supported_kind_and_existing_rows(db):
+    task, person = make_task(db)
+    activity = TaskActivity(task_id=task.id, actor_id=person.id, kind="comment", source="slack", note="Reply")
+    db.add(activity)
+    db.commit()
+
+    refused(db, "ck_notifications_kind", Notification(
+        recipient_id=person.id, task_id=task.id, activity_id=activity.id, kind="reassignment"
+    ))
+    ghost = "00000000-0000-0000-0000-000000000000"
+    refused(db, "notifications_recipient_id_fkey", Notification(
+        recipient_id=ghost, task_id=task.id, activity_id=activity.id, kind="reply"
+    ))
+
+
+def test_notifications_have_database_id_and_created_at_defaults(db):
+    task, person = make_task(db)
+    activity = TaskActivity(task_id=task.id, actor_id=person.id, kind="comment", source="slack", note="Reply")
+    db.add(activity)
+    db.commit()
+
+    row = db.execute(text(
+        "INSERT INTO notifications (recipient_id, task_id, activity_id, kind) "
+        "VALUES (:person, :task, :activity, 'reply') RETURNING id, created_at, read_at"
+    ), {"person": person.id, "task": task.id, "activity": activity.id}).one()
+    assert row.id is not None and row.created_at is not None and row.read_at is None
+    db.rollback()
+
+
+def test_notifications_allow_status_updates_and_reject_other_kinds(db):
+    task, person = make_task(db)
+    activity = TaskActivity(task_id=task.id, actor_id=person.id, kind="status", old_value="todo", new_value="review")
+    db.add(activity)
+    db.commit()
+    db.add(Notification(recipient_id=person.id, task_id=task.id, activity_id=activity.id, kind="status"))
+    db.commit()
+
+    activity2 = TaskActivity(task_id=task.id, actor_id=person.id, kind="status", old_value="todo", new_value="blocked")
+    db.add(activity2)
+    db.commit()
+    refused(db, "ck_notifications_kind", Notification(recipient_id=person.id, task_id=task.id, activity_id=activity2.id, kind="comment"))
+
+
+def test_slack_notification_delivery_is_unique_and_has_a_valid_state(db):
+    task, person = make_task(db)
+    activity = TaskActivity(task_id=task.id, actor_id=person.id, kind="comment", source="slack", note="Reply")
+    db.add(activity)
+    db.commit()
+    notification = Notification(recipient_id=person.id, task_id=task.id, activity_id=activity.id, kind="reply")
+    db.add(notification)
+    db.commit()
+
+    db.add(SlackNotificationDm(notification_id=notification.id))
+    db.commit()
+    refused(db, "slack_notification_dms_notification_id_key", SlackNotificationDm(notification_id=notification.id))
+    activity2 = TaskActivity(task_id=task.id, actor_id=person.id, kind="comment", source="slack", note="Another reply")
+    db.add(activity2)
+    db.commit()
+    notification2 = Notification(recipient_id=person.id, task_id=task.id, activity_id=activity2.id, kind="reply")
+    db.add(notification2)
+    db.commit()
+    refused(db, "ck_slack_notification_dms_status", SlackNotificationDm(notification_id=notification2.id, status="queued"))
+
+
+@pytest.mark.parametrize("table", ["teams", "tasks", "task_suggestions", "team_leads"])
+def test_the_deleted_flag_and_its_timestamp_must_agree(db, table):
+    person, team = make_person(), Team(name="Parent")
+    db.add_all([person, team])
+    db.commit()
+    ids = {"person": str(person.id), "team": str(team.id)}
+    # Each row is valid except for the flag set without a timestamp.
+    inserts = {
+        "teams": "INSERT INTO teams (name, slug, is_deleted) VALUES ('Flagged', 'flagged', true)",
+        "tasks": "INSERT INTO tasks (team_id, title, is_deleted) VALUES (:team, 'Flagged', true)",
+        "team_leads": "INSERT INTO team_leads (person_id, team_id, is_deleted) VALUES (:person, :team, true)",
+        "task_suggestions": (
+            "INSERT INTO task_suggestions (team_id, person_id, source_submission_id, standup_date, title, title_key, "
+            "description, kind, priority, evidence_quote, model, prompt_hash, is_deleted) VALUES (:team, :person, 1, "
+            "current_date, 't', 't', 'd', 'new', 'low', 'q', 'm', 'h', true)"
+        ),
+    }
+    with pytest.raises(IntegrityError, match=f"ck_{table}_deleted_in_step"):
+        db.execute(text(inserts[table]), ids)
+    db.rollback()
 
 
 def test_a_team_cannot_have_two_manager_role_people(db):
@@ -73,9 +204,19 @@ def test_email_must_be_lowercase(db):
     refused(db, "ck_people_email_lower", make_person(email="Mixed.Case@atimotors.com"))
 
 
-def test_role_must_be_member_or_manager(db):
+def test_role_must_be_member_manager_or_next_level(db):
     refused(db, "ck_people_role", make_person(role="admin"))
     refused(db, "ck_people_role", make_person(role="boss"))
+    db.add(make_person(role="next_level"))
+    db.commit()
+
+
+def test_a_next_level_manager_cannot_sit_on_a_team(db):
+    team = Team(name="NPI")
+    db.add(team)
+    db.commit()
+
+    refused(db, "ck_people_next_level_no_team", make_person(role="next_level", team_id=team.id))
 
 
 @pytest.mark.parametrize("column", ["slack_user_id", "email", "name", "role", "is_admin", "active"])
@@ -93,7 +234,7 @@ def test_required_person_columns_cannot_be_null(db, column):
 
 def test_a_team_must_have_a_name(db):
     with pytest.raises(IntegrityError, match='null value in column "name"'):
-        db.execute(text("INSERT INTO teams (name) VALUES (NULL)"))
+        db.execute(text("INSERT INTO teams (name, slug) VALUES (NULL, 'unnamed')"))
     db.rollback()
 
 
@@ -110,7 +251,7 @@ def test_the_database_fills_in_the_defaults(db):
         "INSERT INTO people (slack_user_id, email, name) VALUES ('RAW1', 'raw1@atimotors.com', 'Raw One') "
         "RETURNING id, role, is_admin, active, team_id, created_at, updated_at"
     )).one()
-    team = db.execute(text("INSERT INTO teams (name) VALUES ('Raw Team') RETURNING id, manager_id, active, created_at")).one()
+    team = db.execute(text("INSERT INTO teams (name, slug) VALUES ('Raw Team', 'raw-team') RETURNING id, manager_id, active, created_at")).one()
 
     assert person.id is not None  # a UUID generated by gen_random_uuid()
     assert (person.role, person.is_admin, person.active, person.team_id) == ("member", False, True, None)

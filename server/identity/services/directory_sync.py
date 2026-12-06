@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.exceptions import AppError
 from identity import states
-from models import AccessAuditLog, Person
+from models import AccessAuditLog, Person, Team, TeamLead
 from security.authorization import require_admin
 from slack import client as slack
 
@@ -132,6 +132,10 @@ def sync_directory(
     present = people_in_slack(raw_members)  # a person skipped for a data problem is still in Slack, so has not left
     added = [m for m in usable if m.slack_user_id not in by_slack]
     reactivated = [m for m in usable if m.slack_user_id in by_slack and not by_slack[m.slack_user_id].active]
+    restore_leads_for = {
+        by_slack[m.slack_user_id].id for m in usable
+        if m.slack_user_id in by_slack and by_slack[m.slack_user_id].is_deleted
+    }
     active = [p for p in people if p.active]
     leaving = [
         p for p in active
@@ -148,9 +152,33 @@ def sync_directory(
     statement = insert(Person).values([{"slack_user_id": m.slack_user_id, "email": m.email, "name": m.name} for m in usable])
     db.execute(statement.on_conflict_do_update(
         index_elements=["slack_user_id"],
-        set_={"name": statement.excluded.name, "email": statement.excluded.email, "active": True},
+        set_={
+            "name": statement.excluded.name,
+            "email": statement.excluded.email,
+            "active": True,
+            "is_deleted": False,
+            "deleted_at": None,
+        },
     ))
     db.expire_all()  # the insert above went around the loaded rows; read them again before changing any
+
+    if restore_leads_for:
+        ended_leads = db.scalars(
+            select(TeamLead).where(
+                TeamLead.person_id.in_(restore_leads_for), TeamLead.is_deleted.is_(True)
+            ).execution_options(include_deleted=True)
+        )
+        for lead in ended_leads:
+            if db.scalar(select(Team.id).where(Team.id == lead.team_id)) is None:
+                continue  # a team deleted while the person was removed stays deleted
+            lead.is_deleted, lead.deleted_at = False, None
+            db.add(AccessAuditLog(
+                action=states.TEAM_LEAD_ADD,
+                actor_id=actor.id if actor else None,
+                team_id=lead.team_id,
+                person_id=lead.person_id,
+                reason="Restored with the person from Slack",
+            ))
 
     new_admins: list[str] = []
     missing_admins: list[str] = []

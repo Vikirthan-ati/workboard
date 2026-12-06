@@ -128,7 +128,7 @@ def test_the_assignee_must_be_a_real_active_person_on_the_team(directory, npi, d
 
 
 def test_fields_the_client_may_not_set_are_ignored_not_applied(directory, npi, db):
-    body = {"title": "x", "assignee_id": str(npi["ravi"].id), "status": "done", "team_id": NOBODY, "creator_id": NOBODY,
+    body = {"title": "x", "assignee_id": str(npi["ravi"].id), "status": "done", "creator_id": NOBODY,
             "returned_count": 9, "closed_at": "2020-01-01T00:00:00Z", "accepted_at": "2020-01-01T00:00:00Z"}
 
     task = directory.call(npi["asha"], "POST", "/tasks", json=body).json()

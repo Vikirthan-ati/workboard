@@ -16,6 +16,7 @@ class TaskCreate(BaseModel):
     priority: Priority = "medium"
     due_at: date | None = None
     assignee_id: uuid.UUID
+    team_id: uuid.UUID | None = None
     support_id: uuid.UUID | None = None
     project: str | None = Field(default=None, max_length=MAX_LABEL_LENGTH)
     stage: str | None = Field(default=None, max_length=MAX_LABEL_LENGTH)
@@ -107,9 +108,18 @@ class TaskResponse(BaseModel):
     overdue: bool
     due_soon: bool
     needs_reassignment: bool
+    unread_updates: bool
     returned: bool
     latest_reason: LatestReason | None
     actions: TaskActions
+
+
+class ActivityAttachmentResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    mimetype: str
+    permalink: str | None
+    preview_url: str | None
 
 
 class ActivityResponse(BaseModel):
@@ -124,6 +134,7 @@ class ActivityResponse(BaseModel):
     new_value: str | None
     note: str | None
     created_at: datetime
+    attachments: list[ActivityAttachmentResponse] = Field(default_factory=list)
 
 
 class TaskDetail(BaseModel):

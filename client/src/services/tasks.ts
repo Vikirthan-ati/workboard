@@ -44,7 +44,7 @@ const toWireInput = (i: Partial<TaskInput>) => ({
 });
 
 export async function createTask(input: TaskInput): Promise<Task> {
-  const { data } = await apiClient.post<WireTask>('/tasks', toWireInput(input));
+  const { data } = await apiClient.post<WireTask>('/tasks', { ...toWireInput(input), team_id: input.teamId });
   return mapTask(data);
 }
 
@@ -66,4 +66,9 @@ export async function moveTask(id: string, to: Status, note?: string, completedO
 export async function addComment(id: string, body: string): Promise<ActivityItem> {
   const { data } = await apiClient.post<WireActivity>(`/tasks/${id}/comments`, { body });
   return mapActivity(data);
+}
+
+export async function getActivityAttachmentPreview(url: string): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(url, { responseType: 'blob' });
+  return data;
 }

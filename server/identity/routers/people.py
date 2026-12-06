@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from database.config import get_db
 from identity import schemas
 from identity.states import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
-from identity.services import admin_access, audit, directory, directory_sync
+from identity.services import admin_access, audit, directory, directory_sync, leads, person_removal, roles
 from identity.services.lookup import get_person
 from models import Person
 from security import rate_limit
@@ -101,6 +101,63 @@ def set_admin(
     """
     admin_access.set_admin(db, actor, person_id, body.is_admin, body.reason)
     return get_person(db, person_id)
+
+
+@router.patch("/people/{person_id}/role", response_model=schemas.PersonResponse)
+def change_role(
+    person_id: uuid.UUID,
+    body: schemas.RoleChange,
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Move someone one step along the role ladder: none -> member or manager; member -> manager; manager -> member or
+    next_level; next_level -> manager or admin; admin -> next_level.
+
+    Who: an admin (any step), or a next-level manager (member <-> manager, on a team they lead); 403 `forbidden` otherwise.
+    Body: {role, reason?, team_id?, replacement_id?}. The reason is optional. `team_id` is needed when the person is on no
+    team and becomes member or manager; `replacement_id` (an active member of the team) when a manager steps down and
+    the team has other members.
+    Errors: 409 `role_unchanged`, `invalid_role_step` (not the next rung), `replacement_invalid`, `last_admin`,
+    `person_inactive`; 422 `team_required`, `replacement_required`; 404 `person_not_found`, `team_not_found`.
+    """
+    roles.change_role(db, actor, person_id, body.role, body.reason, body.team_id, body.replacement_id)
+    return get_person(db, person_id)
+
+
+@router.put("/people/{person_id}/leads", response_model=schemas.PersonResponse)
+def set_leads(
+    person_id: uuid.UUID,
+    body: schemas.LeadsSet,
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Set the teams a next-level manager leads. The list replaces the old one: teams added are led from now on, teams
+    left out stop being led, and an empty list ends all of them.
+
+    Who: admins only (403 `forbidden` otherwise).
+    Body: {team_ids, reason?}. Audited as `team.lead_add` and `team.lead_remove`, one row per team.
+    Errors: 409 `not_next_level` (the person does not hold that role), `leads_unchanged`; 404 `person_not_found`,
+    `team_not_found`.
+    """
+    leads.set_leads(db, actor, person_id, body.team_ids, body.reason)
+    return get_person(db, person_id)
+
+
+@router.delete("/people/{person_id}", status_code=204)
+def remove_next_level_manager(
+    person_id: uuid.UUID,
+    reason: str = Query(..., min_length=1, max_length=500),
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Soft-remove a next-level manager, preserving their role and historical task names.
+
+    Who: admins only (403 `forbidden`).
+    Query: `reason` is required and recorded in the audit log.
+    Errors: 409 `not_next_level`, `person_removed`, or `last_admin`; 404 `person_not_found`.
+    Open tasks assigned to the person remain in place and show in Needs reassignment.
+    """
+    person_removal.remove_next_level_manager(db, actor, person_id, reason)
 
 
 @router.get("/audit-log", response_model=schemas.Page[schemas.AuditEntryResponse])

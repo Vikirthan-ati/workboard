@@ -6,7 +6,7 @@ import type { Task } from '../../../app/types/types';
 
 const person = { id: 'r', displayName: 'Ravi', email: 'ravi@example.test', active: true };
 const task = (n: number) =>
-  ({ id: `t${n}`, title: `Task ${n}`, status: 'todo', priority: 'medium', dueAt: null, assignee: person, support: null, latestReason: null, actions: { transitions: [] } }) as unknown as Task;
+  ({ id: `t${n}`, title: `Task ${n}`, status: 'todo', priority: 'medium', dueAt: null, creator: person, assignee: person, support: null, latestReason: null, actions: { transitions: [] } }) as unknown as Task;
 const totals = { todo: 12, in_progress: 0, blocked: 0, review: 0, done: 0 };
 
 function board(sizes = {}, onSizesChange = vi.fn()) {

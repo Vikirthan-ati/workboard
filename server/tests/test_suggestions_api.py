@@ -35,7 +35,7 @@ def world(directory, admin, monkeypatch):
         "assignee": "Ravi", "due": None, "priority": "medium", "evidence_quote": QUOTE, "subtasks": [], "related_to": None,
     }]
     for module in (sync.reader, queries.reader):
-        monkeypatch.setattr(module, "list_submissions", lambda channel, since: posts)
+        monkeypatch.setattr(module, "list_submissions_for", lambda slack_ids, emails, since: posts)
     monkeypatch.setattr(extract, "complete_json", lambda text, schema: {"items": items})
     monkeypatch.setattr(settings, "llm_model", "test-model")
     return {"asha": asha, "ravi": ravi, "admin": admin, "team": team, "d": directory, "posts": posts}
@@ -61,7 +61,7 @@ def ravi_entry(page):
 def test_sync_returns_the_page_with_the_standup_blocks_and_the_new_suggestion(world):
     page = synced(world)
 
-    assert page["standup_channel_id"] == "C0TEST" and page["last_synced_at"] is not None and page["standup_problem"] is None
+    assert page["last_synced_at"] is not None and page["standup_problem"] is None
     assert [p["person"]["name"] for p in page["people"]] == ["Asha", "Ravi"]
     asha, ravi = page["people"]
     assert asha["standup"] is None and asha["suggestions"] == []  # Asha posted nothing
@@ -98,11 +98,11 @@ def test_the_standup_blocks_come_from_the_standup_database_and_need_no_sync_and_
 def test_the_page_shows_only_this_weeks_standups(world, monkeypatch):
     asked = []
 
-    def recording(channel, since):
+    def recording(slack_ids, emails, since):
         asked.append(since)
         return world["posts"]
 
-    monkeypatch.setattr(queries.reader, "list_submissions", recording)
+    monkeypatch.setattr(queries.reader, "list_submissions_for", recording)
 
     call(world, world["asha"], "GET", f"/teams/{world['team']['id']}/suggestions")
 
@@ -110,9 +110,9 @@ def test_the_page_shows_only_this_weeks_standups(world, monkeypatch):
 
 
 def test_a_standup_database_that_cannot_be_read_is_reported_not_a_500_or_a_silent_empty_page(world, monkeypatch):
-    def unreadable(channel, since):
+    def unreadable(slack_ids, emails, since):
         raise OperationalError("select", {}, Exception("unable to open database file"))
-    monkeypatch.setattr(queries.reader, "list_submissions", unreadable)
+    monkeypatch.setattr(queries.reader, "list_submissions_for", unreadable)
 
     res = call(world, world["asha"], "GET", f"/teams/{world['team']['id']}/suggestions")
 
@@ -302,6 +302,35 @@ def test_an_admin_suggest_stores_suggestions_for_the_manager_but_creates_no_task
     assert res.json()["last_synced_at"] is not None
 
 
+def test_multi_team_suggestions_returns_all_managed_teams_or_one_selected_team(world):
+    qa_manager = world["d"].person("Zoe")
+    qa = make_team(world["d"], world["admin"], "QA", qa_manager)
+    lead = world["d"].person("Nel", role="next_level")
+    assigned = world["d"].call(
+        world["admin"], "PUT", f"/people/{lead.id}/leads",
+        json={"team_ids": [world["team"]["id"], qa["id"]]},
+    )
+    assert assigned.status_code == 200
+
+    all_teams = call(world, lead, "GET", "/suggestions?team=all")
+    one_team = call(world, lead, "GET", f"/suggestions?team={qa['id']}")
+
+    assert all_teams.status_code == 200
+    assert {group["team_name"] for group in all_teams.json()["teams"]} == {"NPI", "QA"}
+    assert [group["team_name"] for group in one_team.json()["teams"]] == ["QA"]
+
+
+def test_multi_team_suggestions_limits_all_to_the_callers_teams(world):
+    qa_manager = world["d"].person("Zoe")
+    qa = make_team(world["d"], world["admin"], "QA", qa_manager)
+
+    manager = call(world, world["asha"], "GET", "/suggestions?team=all")
+    forbidden = call(world, qa_manager, "GET", f"/suggestions?team={world['team']['id']}")
+
+    assert manager.status_code == 200 and [g["team_name"] for g in manager.json()["teams"]] == ["NPI"]
+    assert forbidden.status_code == 403
+
+
 def test_who_may_call_what(world, directory):
     sid = ravi_entry(synced(world))["suggestions"][0]["id"]
     team_id = world["team"]["id"]
@@ -316,21 +345,22 @@ def test_who_may_call_what(world, directory):
         ("POST", f"/suggestions/{sid}/reject", None),
         ("POST", f"/suggestions/{sid}/restore", None),
     ]
-    reads_ok = {"admin": {"GET"}}  # an admin reads another team's page ...
-
     for method, path, body in calls:
         kw = {"json": body} if body is not None else {}
         assert call(world, None, method, path, **kw).status_code == 401, path
-        for name, who in (("ravi", world["ravi"]), ("zoe", zoe), ("admin", world["admin"])):
-            admin_syncs = name == "admin" and path.endswith(("/sync", "/suggest"))  # ... and may sync and suggest on it, but changes nothing else
-            expected = 200 if method in reads_ok.get(name, set()) or admin_syncs else 403
-            assert call(world, who, method, path, **kw).status_code == expected, (name, path)
+        for name, who in (("ravi", world["ravi"]), ("zoe", zoe)):  # a plain member and another team's manager
+            assert call(world, who, method, path, **kw).status_code == 403, (name, path)
+
+    # An admin may do all of it on any team. "Add to board" goes last: it approves the suggestion, which ends editing and rejecting.
+    for method, path, body in calls[:3] + calls[4:] + calls[3:4]:
+        kw = {"json": body} if body is not None else {}
+        assert call(world, world["admin"], method, path, **kw).status_code in (200, 201), path
 
 
-def test_a_team_without_a_channel_cannot_sync(world, db):
+def test_a_team_without_a_channel_can_sync_and_suggest(world):
     call(world, world["admin"], "PATCH", f"/teams/{world['team']['id']}/standup-channel", json={"standup_channel_id": None, "reason": "none"})
 
     for step in ("sync", "suggest"):
         res = call(world, world["asha"], "POST", f"/teams/{world['team']['id']}/suggestions/{step}")
 
-        assert res.status_code == 409 and res.json()["detail"]["code"] == "standup_channel_not_set", step
+        assert res.status_code == 200, res.text

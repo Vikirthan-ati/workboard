@@ -52,28 +52,29 @@ export function SuggestionCard({ suggestion: s, assigneeName, selected, busy, on
         <span>“{s.evidenceQuote}”</span>
       </p>
 
-      <div className="flex items-center justify-between gap-2 text-sm text-ink-subtle">
-        <span className="truncate">{assigneeName}</span>
-        <span className="tabular-nums">
-          {s.startAt && `Start ${formatDayWithWeekday(s.startAt)} · `}
-          {s.dueAt ? `Due ${formatDayWithWeekday(s.dueAt)}${s.dueIsDefault ? ' (default)' : ''}` : 'No due date'}
-        </span>
+      <div className="mt-auto flex flex-col gap-2">
+        {!readOnly && s.state === 'pending' && (
+          <div className="flex gap-2">
+            <Button size="sm" variant="success-outline" aria-pressed={selected} disabled={busy} onClick={onToggle} className={cn(selected && 'bg-success text-success-fg border-success')}>
+              <Check size={14} aria-hidden />{selected ? 'Selected' : 'Select'}
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={onEdit}><PencilSimple size={14} aria-hidden />Edit</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={onReject}><X size={14} aria-hidden />Reject</Button>
+          </div>
+        )}
+        {!readOnly && s.state === 'rejected' && (
+          <div>
+            <Button size="sm" variant="outline" disabled={busy} onClick={onRestore}><ArrowCounterClockwise size={14} aria-hidden />Restore</Button>
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2 text-sm text-ink-subtle">
+          <span className="truncate">{assigneeName}</span>
+          <span className="text-right tabular-nums">
+            {s.startAt && `Start ${formatDayWithWeekday(s.startAt)} · `}
+            {s.dueAt ? `Due ${formatDayWithWeekday(s.dueAt)}${s.dueIsDefault ? ' (default)' : ''}` : 'No due date'}
+          </span>
+        </div>
       </div>
-
-      {!readOnly && s.state === 'pending' && (
-        <div className="mt-auto flex gap-2">
-          <Button size="sm" variant="success-outline" aria-pressed={selected} disabled={busy} onClick={onToggle} className={cn(selected && 'bg-success text-success-fg border-success')}>
-            <Check size={14} aria-hidden />{selected ? 'Selected' : 'Select'}
-          </Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={onEdit}><PencilSimple size={14} aria-hidden />Edit</Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={onReject}><X size={14} aria-hidden />Reject</Button>
-        </div>
-      )}
-      {!readOnly && s.state === 'rejected' && (
-        <div className="mt-auto flex gap-2">
-          <Button size="sm" variant="outline" disabled={busy} onClick={onRestore}><ArrowCounterClockwise size={14} aria-hidden />Restore</Button>
-        </div>
-      )}
     </article>
   );
 }

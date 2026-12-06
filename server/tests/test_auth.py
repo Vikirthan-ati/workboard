@@ -1,3 +1,5 @@
+from sqlalchemy import func
+
 from core.config import settings
 from tests.conftest import make_team
 
@@ -43,6 +45,18 @@ def test_deactivated_manager_cannot_sign_in(directory, admin, db):
     asha.active = False
     db.commit()
     assert directory.call(asha, "GET", "/me").status_code == 403
+
+
+def test_soft_deleted_manager_cannot_sign_in_even_if_marked_active(directory, admin, db):
+    asha = directory.person("Asha", role="manager")
+    asha.is_deleted = True
+    asha.deleted_at = func.now()
+    db.commit()
+
+    response = directory.call(asha, "GET", "/me")
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "not_onboarded"
 
 
 def test_without_dev_auth_every_protected_route_is_closed(directory, admin, monkeypatch):

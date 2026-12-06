@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { apiClient } from './axiosInstance';
 import { addMember, addMembers, changeManager, createTeam, deleteTeam, getChannelMembers, getTeamMembers, getTeams, removeMember, searchUnassignedPeople } from './teams';
-import { getAdmins, getAudit, searchPeople, setAdmin } from './admin';
+import { getAdmins, getAudit, removeNextLevelManager, searchPeople, setAdmin } from './admin';
 import { addSuggestions, editSuggestion, getChannelName, getStandupChannels, getSuggestions, rejectSuggestion, restoreSuggestion, suggestTasks, syncSuggestions } from './standups';
 import { addComment, createTask, deleteTask, getBoard, getTask, moveTask, updateTask } from './tasks';
 import { getAllTeamsReport, getTeamReport } from './reports';
@@ -150,6 +150,11 @@ describe('admin service', () => {
   it('sets admin with PATCH /people/{id}/admin', async () => {
     await setAdmin({ personId: 'p1', isAdmin: true, reason: 'covers' });
     expect(patch).toHaveBeenCalledWith('/people/p1/admin', { is_admin: true, reason: 'covers' });
+  });
+
+  it('soft-removes a next-level manager with DELETE and an audit reason', async () => {
+    await removeNextLevelManager({ personId: 'p2', reason: 'role ended' });
+    expect(del).toHaveBeenCalledWith('/people/p2', { params: { reason: 'role ended' } });
   });
 
   it('lists admins and searches people through GET /people', async () => {

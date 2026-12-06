@@ -2,6 +2,8 @@
 
 Registered before `tasks.py` so `/tasks/import/...` is never read as `/tasks/{id}`.
 """
+import uuid
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -15,6 +17,8 @@ from security.authentication import get_current_person
 from slack.services import announce
 from tasks.services import commands, import_parse, import_template
 from tasks.services.lookup import own_team
+from identity.services.lookup import get_team
+from security.authorization import require_act
 
 router = APIRouter(prefix="/tasks/import", tags=["tasks"])
 
@@ -25,6 +29,7 @@ MULTIPART_OVERHEAD_BYTES = 64 * 1024  # boundaries and headers around the file i
 
 @router.get("/template")
 def download_template(
+    team_id: uuid.UUID | None = Query(default=None, alias="team"),
     db: Session = Depends(get_db),
     actor: Person = Depends(get_current_person),
 ):
@@ -33,7 +38,7 @@ def download_template(
     Who: the manager of a team (403 `forbidden` for anyone else).
     """
     return Response(
-        import_template.template_for(db, actor),
+        import_template.template_for(db, actor, team_id),
         media_type=XLSX,
         headers={"Content-Disposition": 'attachment; filename="workboard-tasks-template.xlsx"'},
     )
@@ -43,6 +48,7 @@ def download_template(
 async def upload_tasks(
     request: Request,
     background: BackgroundTasks,
+    team_id: uuid.UUID | None = Query(default=None, alias="team"),
     preview: bool = False,
     rows_: str = Query(default="", alias="rows", description="Comma-separated sheet row numbers to add; all when left out"),
     db: Session = Depends(get_db),
@@ -61,7 +67,8 @@ async def upload_tasks(
     The body is read by hand, after the caller is known: a `File(...)` parameter makes FastAPI parse the multipart
     body before it checks who is calling, so an anonymous request would reach the parser.
     """
-    team = own_team(db, actor)  # refuse before reading the file
+    team = own_team(db, actor) if team_id is None else get_team(db, team_id)  # refuse before reading the file
+    require_act(actor, team)
     rate_limit.check(("import", actor.id), rate_limit.IMPORT_PER_MINUTE, 60)  # the costly call: a spreadsheet is parsed
     if int(request.headers.get("content-length") or 0) > MAX_FILE_BYTES + MULTIPART_OVERHEAD_BYTES:
         raise AppError("file_too_large", "The file is larger than 2 MB.", 422)
@@ -77,7 +84,7 @@ async def upload_tasks(
         rows = import_parse.only_rows(rows, rows_)
     if not errors:
         try:
-            commands.import_tasks(db, actor, rows, dry_run=preview)
+            commands.import_tasks(db, actor, rows, dry_run=preview, team_id=team.id)
         except commands.ImportRejected as rejected:
             errors = rejected.errors
     if errors:

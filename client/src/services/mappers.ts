@@ -1,12 +1,12 @@
 /* wire (snake_case) -> frontend (camelCase). The single boundary between backendTypes and app/types. */
 import type {
-  ActivityItem, AllTeamsReport, AuditEntry, BoardTeam, ChannelMembers, Me, Page, PersonRecord, PersonSummary, Priority, ReportBlock, Task, TaskReason,
+  ActivityItem, AllTeamsReport, AuditEntry, BoardTeam, ChannelMembers, Me, Page, PersonRecord, PersonSummary, Priority, TaskUpdateNotification, ReportBlock, Task, TaskReason,
   StandupChannel, StandupPost, Suggestion, SuggestionKind, SuggestionsPage, SuggestionState, TeamRecord, TeamReport, TeamsBlock,
 } from '../app/types/types';
 import type { ReportCounts } from '../app/domain/report';
 import type {
   WireActivity, WireAllTeamsReport, WireAudit, WireBoard, WireBoardTeam, WireChannelMembers, WireIdentity, WirePage, WirePersonSummary,
-  WireReportBlock, WireReportCounts, WireStandupChannel, WireStandupPost, WireSuggestion, WireSuggestionsPage, WireTask, WireTeam,
+  WireTaskUpdateNotification, WireReportBlock, WireReportCounts, WireStandupChannel, WireStandupPost, WireSuggestion, WireSuggestionsPage, WireTask, WireTeam,
   WireTeamReport, WireTeamsBlock,
 } from './backendTypes';
 
@@ -42,7 +42,11 @@ export const mapAllTeamsReport = (r: WireAllTeamsReport): AllTeamsReport => ({ a
 export const mapPerson = (p: WireIdentity): PersonRecord => ({
   id: p.id, displayName: p.name, email: p.email, slackUserId: p.slack_user_id,
   teamId: p.team_id, teamName: p.team_name, active: p.active,
-  role: p.role === 'manager' ? 'manager' : 'member', isAdmin: p.is_admin, openTaskCount: p.open_task_count ?? null,
+  role: p.is_admin && p.role === 'member' && p.team_id === null ? 'admin'
+    : p.role === 'next_level' ? 'next_level'
+    : p.role === 'manager' ? 'manager'
+    : p.team_id === null ? 'none' : 'member',
+  isAdmin: p.is_admin, leadTeamIds: p.lead_team_ids ?? [], openTaskCount: p.open_task_count ?? null,
 });
 
 export const mapTeam = (t: WireTeam): TeamRecord => ({
@@ -74,9 +78,8 @@ const mapStandupPost = (p: WireStandupPost): StandupPost => ({
 });
 
 export const mapSuggestionsPage = (p: WireSuggestionsPage): SuggestionsPage => ({
-  standupChannelId: p.standup_channel_id,
   lastSyncedAt: p.last_synced_at,
-  standupProblem: ['not_configured', 'unreadable', 'channel_empty'].includes(p.standup_problem ?? '') ? (p.standup_problem as SuggestionsPage['standupProblem']) : null,
+  standupProblem: ['not_configured', 'unreadable', 'no_posts'].includes(p.standup_problem ?? '') ? (p.standup_problem as SuggestionsPage['standupProblem']) : null,
   people: p.people.map((e) => ({
     person: { id: e.person.id, displayName: e.person.name, email: e.person.email, role: e.person.role === 'manager' ? 'manager' : 'member' },
     standup: e.standup ? mapStandupPost(e.standup) : null,
@@ -86,6 +89,7 @@ export const mapSuggestionsPage = (p: WireSuggestionsPage): SuggestionsPage => (
 
 export const mapTask = (t: WireTask): Task => ({
   id: t.id,
+  teamId: t.team_id,
   number: t.number,
   title: t.title,
   description: t.description,
@@ -103,6 +107,7 @@ export const mapTask = (t: WireTask): Task => ({
   overdue: t.overdue,
   dueSoon: t.due_soon,
   needsReassignment: t.needs_reassignment,
+  unreadUpdates: t.unread_updates,
   returned: t.returned,
   latestReason: t.latest_reason
     ? ({ kind: t.latest_reason.kind, note: t.latest_reason.note, at: t.latest_reason.at, actorName: t.latest_reason.actor_name } as TaskReason)
@@ -121,6 +126,18 @@ export const mapTask = (t: WireTask): Task => ({
   },
 });
 
+export const mapTaskUpdateNotification = (n: WireTaskUpdateNotification): TaskUpdateNotification => ({
+  id: n.id,
+  kind: n.kind,
+  taskId: n.task_id,
+  taskNumber: n.task_number,
+  title: n.title,
+  actorName: n.actor_name,
+  summary: n.summary,
+  team: n.team,
+  createdAt: n.created_at,
+});
+
 export const mapActivity = (a: WireActivity): ActivityItem => ({
   id: a.id,
   taskId: a.task_id,
@@ -133,6 +150,13 @@ export const mapActivity = (a: WireActivity): ActivityItem => ({
   newValue: a.new_value,
   note: a.note,
   createdAt: a.created_at,
+  attachments: (a.attachments ?? []).map((file) => ({
+    id: file.id,
+    name: file.name,
+    mimetype: file.mimetype,
+    permalink: file.permalink,
+    previewUrl: file.preview_url,
+  })),
 });
 
 /** True when the signed-in person runs a team: the only case that has a board of their own to act on. */
@@ -149,6 +173,8 @@ export function mapRealMe(self: WireIdentity, members: WireIdentity[], board: Pi
   return {
     user: { id: self.id, email: self.email, displayName: self.name, isAdmin: self.is_admin, active: self.active },
     isAdmin: self.is_admin,
+    isNextLevel: self.role === 'next_level',
+    leadTeamIds: self.lead_team_ids ?? [],
     isManager: mine,
     team: mine
       ? { id: self.team_id!, name: self.team_name ?? '', memberCount: others.length, activeMemberCount: others.filter((m) => m.active).length }

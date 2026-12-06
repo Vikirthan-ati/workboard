@@ -15,14 +15,14 @@ The standup was posted on {date}. LAST WEEK is what they did. THIS WEEK is what 
 A task is one deliverable the manager could check next Monday as done or not done.
 - Merge related lines into one task and list the parts as subtasks. Example: the lines "Table", "Station layout" and "Mounting plate" under "BITS Designs" become one task "Complete BITS station designs".
 - Take planned work from THIS WEEK, unfinished work from LAST WEEK that continues, and each blocker (the task is to get it unblocked).
-- Do not make tasks from: work finished last week, vague headings with nothing to deliver, status notes, thanks, or anything already tracked (below).
+- Do not make tasks from: work finished last week, vague headings with nothing to deliver, status notes, thanks, or work already represented by an open task or a suggestion from this week's standup (including rejected or already-added suggestions).
 - Leave, holiday and availability notes ("on leave 26/10 to 6/11", "out Friday") are not tasks. The one exception is a stated handover of work before the leave: then make one handover task.
 - Leave out small routine items that need no follow-up (reading an email, attending a regular meeting, a quick reply) unless they have a date or are blocking someone. Keep what has a clear outcome, a date, a dependency on another person, or a blocker.
 - Give at most {max_items} tasks and only the really important ones, most important first (blockers and dated items before routine work). Aim for at least 3 or 4 when the entry supports that many, but never invent one: each task needs a real quote, so fewer, even none, is right when the entry has fewer.
 
-Already tracked for this team (open tasks and suggestions still waiting), with status and owner:
+Already tracked for this team (open tasks and this week's prior suggestions, including rejected and already-added ones), with status and owner:
 {tracked}
-Do not make a task that means the same as one of these for the same person. If a blocker or carry-over line is about work that is already In Progress, skip it. If it is a clearly new obstacle to that work, make the task and set related_to to the tracked task's exact title; otherwise related_to is null.
+Do not repeat or reword a tracked task or suggestion for the same person. If a blocker or carry-over line is about work that is already In Progress, skip it. If it is a clearly new obstacle to that work, make the task and set related_to to the tracked task's exact title; otherwise related_to is null.
 
 Fields for each task:
 - title: verb + object, at most 8 words, plain wording.

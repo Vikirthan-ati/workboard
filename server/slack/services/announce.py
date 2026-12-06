@@ -78,7 +78,13 @@ def _send_pending(db: Session, team_id: uuid.UUID, token: str, heading: str) -> 
     creator = people.get(tasks[0].creator_id) if tasks else None
     added_by = creator.name if creator else "a manager"
     today = date.today()
-    text = messages.announcement(announced, heading)
+    text = messages.announcement(
+        announced,
+        heading,
+        team_name=team.name,
+        assigned_by_name=creator.name if creator else "a manager",
+        assigned_by_slack_id=creator.slack_user_id if creator else None,
+    )
     pdf = build_pdf(team.name, added_by, announced, today)
 
     try:

@@ -5,16 +5,21 @@ the caller. Who may do what lives in security.authorization. Mirrors client/src/
 """
 import uuid
 from datetime import date, datetime, time, timezone
+from urllib.parse import urlparse
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.exceptions import AppError
 from identity import states as identity_states
 from identity.services import audit
 from identity.services.lookup import get_person, get_team
-from models import Person, Task, Team
+from models import Person, SlackOutbox, Task, TaskActivity, TaskActivityAttachment, Team
+from models.soft_delete import mark_deleted, mark_restored
+from notifications.services.commands import notify_reply, notify_status
 from security import authorization
 from slack.services import dm, outbox
+from standups.services.task_links import reassign_approved_suggestion
 from tasks import states
 from tasks.services import activity
 from tasks.services.deletion_audit import record_task_deleted
@@ -36,9 +41,11 @@ def create_task(
     project: str | None = None,
     stage: str | None = None,
     start_at: date | None = None,
+    team_id: uuid.UUID | None = None,
 ) -> None:
-    """The task lands on the actor's own team; anyone else is refused (an admin who runs a team uses that team)."""
-    team = own_team(db, actor)
+    """Create on the actor's own team by default, or on an explicitly authorized team board."""
+    team = own_team(db, actor) if team_id is None else get_team(db, team_id)
+    authorization.require_act(actor, team)
     _add_task(
         db, actor, team, task_id, title, description, priority, due_at, assignee_id, today,
         support_id, project, stage, start_at,
@@ -56,10 +63,11 @@ def add_task_uncommitted(
     _add_task(db, actor, team, task_id, title, description, priority, due_at, assignee_id, today, None, None, None, start_at, announce=True)
 
 
-def import_tasks(db: Session, actor: Person, rows: list[ImportRow], today: date | None = None, dry_run: bool = False) -> None:
-    """Create every row on the actor's own team in one transaction: if any row breaks a task rule, none is saved
+def import_tasks(db: Session, actor: Person, rows: list[ImportRow], today: date | None = None, dry_run: bool = False, team_id: uuid.UUID | None = None) -> None:
+    """Create every row on the actor's own or selected team in one transaction: if any row breaks a task rule, none is saved
     and `ImportRejected` lists each row's problem. `dry_run` runs every check and then saves nothing (the preview)."""
-    team = own_team(db, actor)
+    team = own_team(db, actor) if team_id is None else get_team(db, team_id)
+    authorization.require_act(actor, team)
     errors: list[RowError] = []
     for row in rows:
         try:
@@ -185,6 +193,7 @@ def update_task(db: Session, actor: Person, task_id: uuid.UUID, changes: dict, t
             },
         )
         task.assignee_id = new_assignee.id
+        reassign_approved_suggestion(db, task.id, new_assignee.id)
         dm.record_reassignment(db, task, new_assignee, actor)  # the old card is retired and the new assignee's card queued, with this commit
     db.commit()
 
@@ -194,9 +203,26 @@ def delete_task(db: Session, actor: Person, task_id: uuid.UUID) -> None:
     authorization.require_act(actor, team)
     if not authorization.can_delete_task(actor, team, task.status):
         raise AppError("not_deletable", "A task can be deleted only while it is To Do or In Progress.", 409)
-    # The task's timeline is removed with it, so what it held is kept in the append-only audit log first.
+    # The task is hidden, not erased: its timeline stays with it and an admin can restore it. The audit log keeps a snapshot too.
     record_task_deleted(db, actor, task)
-    db.delete(task)
+    mark_deleted(task)
+    # ON DELETE CASCADE no longer fires (the row is hidden, not erased), so cancel any pending announcement explicitly.
+    pending = db.scalar(select(SlackOutbox).where(SlackOutbox.task_id == task.id, SlackOutbox.status == "pending"))
+    if pending is not None:
+        db.delete(pending)
+    db.commit()
+
+
+def restore_task(db: Session, actor: Person, task_id: uuid.UUID) -> None:
+    """Bring a deleted task back, with its timeline. Admins only; the task's team must not itself be deleted."""
+    authorization.require_admin(actor)
+    task = get_task(db, task_id, lock=True, include_deleted=True)
+    if not task.is_deleted:
+        raise AppError("task_not_deleted", "That task is not deleted.", 409)
+    if db.scalar(select(Team.id).where(Team.id == task.team_id)) is None:
+        raise AppError("team_deleted", "Restore the task's team first.", 409)
+    mark_restored(task)
+    audit.record(db, actor, identity_states.TASK_RESTORE, team_id=task.team_id, person_id=task.assignee_id, details={"task_id": str(task.id), "title": task.title})
     db.commit()
 
 
@@ -239,7 +265,12 @@ def move_task(
             note_text = f"{note_text}\n(Completed on {completed_on.isoformat()})"
     if move.kind == "send_back":
         task.returned_count += 1
-    activity.record(db, actor, task, "status", field=states.FIELD_STATUS, old=old_status, new=to, note=note_text or None)
+    activity_id = uuid.uuid4()
+    activity.record(db, actor, task, "status", entry_id=activity_id, field=states.FIELD_STATUS, old=old_status, new=to, note=note_text or None)
+    db.flush()
+    status_activity = db.get(TaskActivity, activity_id)
+    if status_activity is not None:
+        notify_status(db, task, status_activity)
     db.commit()
 
 
@@ -261,12 +292,18 @@ def move_task_as_assignee(
     old_status = task.status
     task.status = to
     task.closed_at = None
-    activity.record(db, actor, task, "status", field=states.FIELD_STATUS, old=old_status, new=to, note=note_text or None, source=source)
+    activity_id = uuid.uuid4()
+    activity.record(db, actor, task, "status", entry_id=activity_id, field=states.FIELD_STATUS, old=old_status, new=to, note=note_text or None, source=source)
+    db.flush()
+    status_activity = db.get(TaskActivity, activity_id)
+    if status_activity is not None:
+        notify_status(db, task, status_activity)
     db.commit()
 
 
 def add_comment_as_assignee(
-    db: Session, actor: Person, task_id: uuid.UUID, entry_id: uuid.UUID, body: str, source: str = "slack"
+    db: Session, actor: Person, task_id: uuid.UUID, entry_id: uuid.UUID, body: str, source: str = "slack",
+    attachments: list[dict] | None = None,
 ) -> None:
     """The person a task is assigned to comments on it (the Comment button in their Slack DM). It goes on the timeline
     under their own name, marked with where it came from, until the task is Done."""
@@ -276,12 +313,33 @@ def add_comment_as_assignee(
     if not authorization.can_assignee_comment(actor, task):
         raise AppError("task_done", "A finished task takes no comments.", 409)
     text = body.strip()
-    if not text:
+    attachments = [item for item in (attachments or []) if
+                   str(item.get("id") or "").startswith("F") and str(item.get("id") or "").isalnum()]
+    if not text and not attachments:
         raise AppError("comment_required", "Write a comment first.", 422)
     if len(text) > states.MAX_COMMENT_LENGTH:
         raise AppError("comment_too_long", f"A comment can be at most {states.MAX_COMMENT_LENGTH} characters.", 422)
     activity.record(db, actor, task, "comment", entry_id=entry_id, note=text, source=source)
+    for item in attachments:
+        file_id = str(item.get("id") or "")
+        name = str(item.get("title") or item.get("name") or "Shared file").strip()[:500]
+        mimetype = str(item.get("mimetype") or "application/octet-stream")[:200]
+        permalink = item.get("permalink")
+        if not file_id.startswith("F") or not file_id.isalnum() or not name:
+            continue
+        if permalink:
+            parsed = urlparse(str(permalink))
+            if parsed.scheme != "https" or not (parsed.hostname or "").endswith(".slack.com"):
+                permalink = None
+        db.add(TaskActivityAttachment(
+            activity_id=entry_id, slack_file_id=file_id, name=name, mimetype=mimetype, permalink=permalink,
+        ))
     task.updated_at = datetime.now(timezone.utc)
+    if source == "slack":
+        db.flush()  # notify_reply needs the activity row, and both rows commit together below
+        reply_activity = db.get(TaskActivity, entry_id)
+        if reply_activity is not None:
+            notify_reply(db, task, reply_activity)
     db.commit()
 
 

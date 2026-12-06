@@ -1,10 +1,11 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, func, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, func, text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database.config import Base
+from models.soft_delete import SoftDelete, deleted_in_step
 
 STATUSES = ("todo", "in_progress", "blocked", "review", "done")
 PRIORITIES = ("low", "medium", "high")
@@ -16,7 +17,7 @@ def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} in ({', '.join(repr(v) for v in values)})"
 
 
-class Task(Base):
+class Task(SoftDelete, Base):
     __tablename__ = "tasks"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
@@ -48,6 +49,7 @@ class Task(Base):
         CheckConstraint(_in("status", STATUSES), name="ck_tasks_status"),
         CheckConstraint(_in("priority", PRIORITIES), name="ck_tasks_priority"),
         Index("ix_tasks_team_id", "team_id"),
+        deleted_in_step("tasks"),
     )
 
 
@@ -68,9 +70,28 @@ class TaskActivity(Base):
     new_value: Mapped[str | None] = mapped_column(String)
     note: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    attachments: Mapped[list["TaskActivityAttachment"]] = relationship(
+        back_populates="activity", cascade="all, delete-orphan", order_by="TaskActivityAttachment.id",
+    )
 
     __table_args__ = (
         CheckConstraint(_in("kind", ACTIVITY_KINDS), name="ck_task_activity_kind"),
         CheckConstraint(_in("source", SOURCES), name="ck_task_activity_source"),
         Index("ix_task_activity_task_id_created_at", "task_id", "created_at"),
     )
+
+
+class TaskActivityAttachment(Base):
+    """Slack file reference on a comment. The file bytes stay in Slack and are streamed only when previewed."""
+
+    __tablename__ = "task_activity_attachments"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
+    activity_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("task_activity.id", ondelete="CASCADE"), index=True)
+    slack_file_id: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    mimetype: Mapped[str] = mapped_column(String)
+    permalink: Mapped[str | None] = mapped_column(String)
+    activity: Mapped[TaskActivity] = relationship(back_populates="attachments")
+
+    __table_args__ = (UniqueConstraint("activity_id", "slack_file_id", name="uq_task_activity_attachment_file"),)

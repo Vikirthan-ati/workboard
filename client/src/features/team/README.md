@@ -1,6 +1,6 @@
 # team
 
-A team's people: the people from the directory (name, email, Slack ID) a manager assigns work to. They never sign in. One person is on at most one team. The manager's own page (`/team`) and the admin's Teams portal share the same grouped list, filters and dialogs; the admin's version adds role and admin controls.
+A team's people: the people from the directory (name, email, Slack ID) a manager assigns work to. They never sign in. One person is on at most one team. Manage users at `/manager/manageusers` shows a manager's own team or a next-level manager's selected led team. Admins use `/admin/manageusers`; their version adds role and admin controls.
 
 ## Endpoints used (all real, see `server/identity/README.md`)
 
@@ -21,8 +21,8 @@ There is no Active / Inactive switch on a person any more: a person is added or 
 
 ```
 team/
-├── TeamView.tsx           Manager page (/team), reached from the avatar menu
-├── TeamMembersPanel.tsx   The manager's list: filters, one TeamSection, add and remove
+├── TeamView.tsx           Manager and lead page (/manager/manageusers), reached from the avatar menu
+├── TeamMembersPanel.tsx   The manager or lead's list: filters, one TeamSection, add and remove
 ├── TeamSection.tsx        One collapsible team group; rows with optional role and admin controls
 ├── PeopleFilters.tsx      Search box + role dropdown
 ├── memberFilter.ts        filterMembers (search + role), ROLE_FILTER_LABEL
