@@ -13,6 +13,7 @@ from standups.llm import extract
 from standups.services import queries, suggestions as service, sync
 from standups.standup_db import reader
 from tests.conftest import make_team
+from tasks.services import commands as task_commands
 
 TODAY = date.today()
 LONG_AGO = datetime.now(timezone.utc) - timedelta(days=4)
@@ -82,12 +83,23 @@ def test_an_invalid_edit_is_refused_and_changes_nothing(db, world, make, changes
     assert refetch(db, s).title == s.title
 
 
-def test_nobody_but_the_teams_manager_may_change_suggestions(db, world, make, directory):
+def test_an_admin_may_change_suggestions_on_any_team(db, world, make):
+    s = make()
+
+    service.reject_suggestion(db, world["admin"], s.id)
+    assert refetch(db, s).state == "rejected"
+    service.restore_suggestion(db, world["admin"], s.id)
+    service.edit_suggestion(db, world["admin"], s.id, {"priority": "low"})
+
+    assert (refetch(db, s).state, s.priority) == ("pending", "low")
+
+
+def test_only_the_teams_manager_lead_or_an_admin_may_change_suggestions(db, world, make, directory):
     s = make()
     outsider = directory.person("Zoe")
     make_team(directory, world["admin"], "QA", outsider)
 
-    for actor in (world["ravi"], world["admin"], outsider):
+    for actor in (world["ravi"], outsider):
         for call in (service.reject_suggestion, service.restore_suggestion):
             with pytest.raises(AppError) as err:
                 call(db, actor, s.id)
@@ -206,6 +218,59 @@ def test_adding_creates_a_task_for_each_suggestion_assigned_to_its_person(db, wo
     assert [(refetch(db, s).state, s.task_id) for s in (one, two)] == [("approved", jig.id), ("approved", tasks["Order bracket samples"].id)]
 
 
+def test_an_approved_suggestion_follows_its_task_when_reassigned(db, world, make):
+    suggestion = make("Design weld jig")
+    service.add_to_board(db, world["asha"], world["team_id"], [suggestion.id])
+    task_id = suggestion.task_id
+
+    task_commands.update_task(db, world["asha"], task_id, {"assignee_id": world["asha"].id})
+
+    db.refresh(suggestion)
+    assert suggestion.person_id == world["asha"].id
+    assert suggestion.team_id == world["team_id"] and suggestion.task_id == task_id
+
+
+def test_pending_and_rejected_suggestions_move_with_a_person(db, world, make, directory):
+    pending = make("Pending from standup")
+    rejected = make("Rejected from standup", state="rejected")
+    approved = make("Approved from standup", state="approved")
+    qa = make_team(directory, world["admin"], "QA", directory.person("Zoe"))
+    new_team_id = uuid.UUID(qa["id"])
+
+    service.move_person_suggestions(db, world["ravi"].id, new_team_id)
+    db.commit()
+
+    for suggestion in (pending, rejected):
+        db.refresh(suggestion)
+        assert suggestion.team_id == new_team_id
+    db.refresh(approved)
+    assert approved.team_id == world["team_id"]
+
+
+def test_suggestion_move_drops_a_duplicate_already_on_the_new_team(db, world, make, directory):
+    original = make("Same standup task")
+    qa = make_team(directory, world["admin"], "QA", directory.person("Zoe"))
+    existing = make("Same standup task", team_id=uuid.UUID(qa["id"]))
+
+    service.move_person_suggestions(db, world["ravi"].id, uuid.UUID(qa["id"]))
+
+    assert db.get(TaskSuggestion, original.id) is None
+    assert db.get(TaskSuggestion, existing.id) is not None
+
+
+def test_pending_and_rejected_suggestions_are_removed_when_a_person_leaves(db, world, make):
+    pending = make("Pending from standup")
+    rejected = make("Rejected from standup", state="rejected")
+    approved = make("Approved from standup", state="approved")
+
+    service.move_person_suggestions(db, world["ravi"].id, None)
+    db.commit()
+
+    assert db.get(TaskSuggestion, pending.id) is None
+    assert db.get(TaskSuggestion, rejected.id) is None
+    assert db.get(TaskSuggestion, approved.id) is not None
+
+
 def test_adding_is_all_or_nothing(db, world, make):
     good = make("Design weld jig")
     stale = make("Order bracket samples", due_at=TODAY - timedelta(days=2))  # a task cannot be due in the past
@@ -270,9 +335,11 @@ def submission(person, day=TODAY, this_week="- Start the weld jig design"):
 
 
 def test_the_list_has_each_person_with_their_latest_standup_and_recent_suggestions(db, world, make, monkeypatch):
-    monkeypatch.setattr(queries.reader, "list_submissions", lambda channel, since: [
+    monkeypatch.setattr(queries.reader, "list_submissions_for", lambda slack_ids, emails, since: [
         submission(world["ravi"], TODAY - timedelta(days=7)), submission(world["ravi"], TODAY, "- newer"),
     ])
+    older = make("Old standup task", person=world["ravi"], standup_date=TODAY - timedelta(days=7))
+    old_approved = make("Old added task", person=world["ravi"], standup_date=TODAY - timedelta(days=7), state="approved")
     mine = make(person=world["ravi"])
     make(person=world["ravi"], state="rejected", state_at=LONG_AGO)  # too old to show
 
@@ -285,6 +352,27 @@ def test_the_list_has_each_person_with_their_latest_standup_and_recent_suggestio
     assert by_name["Asha"].standup is None and by_name["Asha"].suggestions == []  # posted nothing
     assert by_name["Ravi"].standup.this_week == "- newer"
     assert [s.id for s in by_name["Ravi"].suggestions] == [mine.id]
+    assert older.id not in [s.id for s in by_name["Ravi"].suggestions]
+    assert old_approved.id not in [s.id for s in by_name["Ravi"].suggestions]
+
+
+def test_a_successful_current_week_sync_hides_old_cards_when_someone_did_not_post(db, world, make, monkeypatch):
+    older = make("Old standup task", person=world["ravi"], standup_date=TODAY - timedelta(days=7))
+    old_approved = make("Old added task", person=world["ravi"], standup_date=TODAY - timedelta(days=7), state="approved")
+    monkeypatch.setattr(queries.reader, "list_submissions_for", lambda slack_ids, emails, since: [])
+
+    before_sync = queries.list_for_team(db, world["asha"], world["team_id"])
+    ravi_before = next(e for e in before_sync.people if e.person.id == world["ravi"].id)
+    assert {s.id for s in ravi_before.suggestions} == {older.id, old_approved.id}
+
+    team = db.get(Team, world["team_id"])
+    team.standup_synced_at = datetime.now(timezone.utc)
+    db.commit()
+
+    after_sync = queries.list_for_team(db, world["asha"], world["team_id"])
+    ravi_after = next(e for e in after_sync.people if e.person.id == world["ravi"].id)
+    assert ravi_after.standup is None and ravi_after.suggestions == []
+    assert db.get(TaskSuggestion, older.id) is not None and db.get(TaskSuggestion, old_approved.id) is not None
 
 
 def test_the_list_still_works_when_the_standup_database_is_not_set_up(db, world, make):
@@ -309,20 +397,22 @@ def test_the_list_still_works_when_the_standup_database_cannot_be_opened(db, wor
     assert all(e.standup is None for e in page.people) and sum(len(e.suggestions) for e in page.people) == 1
 
 
-def test_a_channel_with_no_posts_at_all_is_reported_so_a_wrong_channel_id_is_obvious(db, world, make, monkeypatch):
-    monkeypatch.setattr(queries.reader, "list_submissions", lambda channel, since: [])
+def test_no_posts_by_team_members_are_reported(db, world, make, monkeypatch):
+    monkeypatch.setattr(queries.reader, "list_submissions_for", lambda slack_ids, emails, since: [])
 
     page = queries.list_for_team(db, world["asha"], world["team_id"])
 
-    assert page.standup_problem == "channel_empty" and all(e.standup is None for e in page.people)
+    assert page.standup_problem == "no_posts" and all(e.standup is None for e in page.people)
 
 
-def test_no_standup_channel_is_not_a_problem_just_nothing_to_read(db, world, make):
+def test_no_standup_channel_does_not_stop_reading_team_members(db, world, make, monkeypatch):
     team = db.get(Team, world["team_id"])
     team.standup_channel_id = None
     db.commit()
+    monkeypatch.setattr(queries.reader, "list_submissions_for", lambda slack_ids, emails, since: [])
 
-    assert queries.list_for_team(db, world["asha"], world["team_id"]).standup_problem is None
+    page = queries.list_for_team(db, world["asha"], world["team_id"])
+    assert page.standup_problem == "no_posts" and all(e.standup is None for e in page.people)
 
 
 def test_who_may_read_the_list(db, world, directory):
@@ -337,7 +427,7 @@ def test_who_may_read_the_list(db, world, directory):
 
 
 def test_last_synced_is_none_until_the_whole_team_is_read_and_is_set_even_when_no_standup_is_found(db, world, monkeypatch):
-    monkeypatch.setattr(sync.reader, "list_submissions", lambda channel, since: [])  # nobody posted
+    monkeypatch.setattr(sync.reader, "list_submissions_for", lambda slack_ids, emails, since: [])  # nobody posted
     assert queries.last_synced(db, world["team_id"]) is None
 
     sync.suggest_team(db, world["asha"], world["team_id"], world["ravi"].id)  # one person only: says nothing about the team

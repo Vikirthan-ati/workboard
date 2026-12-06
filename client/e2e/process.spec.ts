@@ -99,19 +99,21 @@ test.describe('suggestions', () => {
     await expect(todo.getByRole('button', { name: /E2E suggestion without a date/ })).toContainText('#'); // numbered like every task
   });
 
-  test('an admin reads any team\'s suggestions and may sync, but adds and changes nothing', async ({ page }) => {
+  test('an admin can manage suggestions for any team', async ({ page }) => {
     await signIn(page, 'admin@atimotors.com');
     await page.getByRole('link', { name: /Suggestions/ }).click();
+    await expect(page).toHaveURL(/\/suggestions$/);
 
-    await expect(page.getByText(/Read-only view of/)).toBeVisible();
+    await expect(page.getByText(/Tasks found in the standup notes/)).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Team' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sync now' })).toBeEnabled();
-    await expect(page.getByRole('button', { name: /^Add \(/ })).toHaveCount(0);
-    for (const name of ['Select', 'Edit', 'Reject', 'Restore']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Sync', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Suggest', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /^Add \(/ })).toBeVisible();
+    // The manager test runs first and consumes the seeded pending cards; Add remains present for admins on any team.
 
     await page.getByRole('combobox', { name: 'Team' }).click();
     await page.getByRole('option', { name: /Validation/ }).click();
-    await expect(page.getByText('Read-only view of Validation.')).toBeVisible();
+    await expect(page.getByText(/Tasks found in the standup notes/)).toBeVisible();
   });
 });
 
@@ -119,7 +121,7 @@ test.describe('teams and Slack', () => {
   test('Pull from Slack opens a review, and says so when Slack is not set up', async ({ page }) => {
     await signIn(page, 'admin@atimotors.com');
     await page.getByRole('button', { name: /Admin/ }).first().click();
-    await page.getByRole('menuitem', { name: 'Teams' }).click();
+    await page.getByRole('menuitem', { name: 'Manage' }).click();
 
     // "Sync people from Slack": the throwaway server has no Slack, so the server's own words come back, and the button is free again.
     const syncPeople = page.getByRole('button', { name: 'Sync people from Slack' });

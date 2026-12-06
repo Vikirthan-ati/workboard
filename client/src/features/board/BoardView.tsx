@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useEffect } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { ChartBar, Eye, Plus, UploadSimple, UsersThree } from '@phosphor-icons/react';
 import { ErrorBoundary } from '../../app/components/ErrorBoundary';
@@ -9,6 +10,7 @@ import { EmptyState } from '../../app/components/ui/empty-state';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../app/components/ui/select';
 import { useToast } from '../../app/components/ui/toast';
 import { slugify } from '../../app/lib/slug';
+import { setSharedTeamSelection, useSharedTeamSelection } from '../../app/lib/teamSelection';
 import { STATUS_LABEL, type BoardFilter, type ColumnSizes, type Me, type Task, type TeamRecord, type Transition } from '../../app/types/types';
 import { useCurrentUser } from '../../hooks';
 import { errorMessage } from '../../services/api';
@@ -43,9 +45,9 @@ const STAT_ITEMS = [
 export function BoardView({ adminView = false }: { adminView?: boolean }) {
   const { data: me } = useCurrentUser();
   if (!me) return <p className="p-8 text-base text-ink-subtle">Loading your board…</p>;
-  if (adminView) return me.isAdmin ? <AdminBoards me={me} /> : <Navigate to="/" replace />;
+  if (adminView) return (me.isAdmin || me.isNextLevel) ? <AdminBoards me={me} /> : <Navigate to="/" replace />;
   // Home is always a Kanban board: a manager's own, or (an admin who runs no team) the admin's read-only board picker.
-  if (!me.team) return me.isAdmin ? <Navigate to="/boards" replace /> : <NoTeamPage />;
+  if (!me.team) return (me.isAdmin || me.isNextLevel) ? <Navigate to="/boards" replace /> : <NoTeamPage />;
   return <BoardInner me={me} />;
 }
 
@@ -53,6 +55,15 @@ export function BoardView({ adminView = false }: { adminView?: boolean }) {
 function AdminBoards({ me }: { me: Me }) {
   const teams = useTeams(true);
   const asked = useParams().team;
+  const [selection] = useSharedTeamSelection();
+  useEffect(() => {
+    if (!teams.data) return;
+    const selected = teams.data.find((t) => slugify(t.name) === asked)
+      ?? teams.data.find((t) => t.id === selection)
+      ?? teams.data.find((t) => t.id === me.team?.id)
+      ?? teams.data[0];
+    if (selected) setSharedTeamSelection(selected.id);
+  }, [asked, me.team?.id, selection, teams.data]);
   if (teams.isError) return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Could not load teams">{errorMessage(teams.error)}</Alert></div>;
   if (!teams.data) return <PageLoading label="Loading teams…" />;
   if (teams.data.length === 0) {
@@ -61,10 +72,10 @@ function AdminBoards({ me }: { me: Me }) {
   const team = teams.data.find((t) => slugify(t.name) === asked);
   if (!team) {
     // Their own team if they run one, else the first team.
-    const pick = teams.data.find((t) => t.id === me.team?.id) ?? teams.data[0];
+    const pick = teams.data.find((t) => t.id === selection) ?? teams.data.find((t) => t.id === me.team?.id) ?? teams.data[0];
     return <Navigate to={`/boards/${slugify(pick.name)}`} replace />;
   }
-  return <BoardInner key={team.id} me={me} teams={teams.data} teamId={team.id} />;
+  return <BoardInner me={me} teams={teams.data} teamId={team.id} />;
 }
 
 /** "NPI (Asha Rao)": the team, then the manager who runs it. */
@@ -134,7 +145,7 @@ function BoardInner({ me, teams, teamId }: { me: Me; teams?: TeamRecord[]; teamI
   const readOnly = board.data.readOnly;
 
   return (
-    <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 px-6 py-6">
+    <div className="mx-auto flex w-full max-w-[1800px] flex-col gap-4 px-6 py-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-semibold text-ink">{teamName} board</h1>
@@ -154,7 +165,7 @@ function BoardInner({ me, teams, teamId }: { me: Me; teams?: TeamRecord[]; teamI
         <div className="flex flex-wrap items-center gap-2">
           {teams && (
             <div className="w-[300px]">
-              <Select value={board.data.team.id} onValueChange={(id) => navigate(`/boards/${slugify(teams.find((t) => t.id === id)?.name ?? '')}`)}>
+              <Select value={board.data.team.id} onValueChange={(id) => { setSharedTeamSelection(id); navigate(`/boards/${slugify(teams.find((t) => t.id === id)?.name ?? '')}`); }}>
                 <SelectTrigger aria-label="Team" className="py-2"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {teams.map((t) => <SelectItem key={t.id} value={t.id}>{teamOption(t)}</SelectItem>)}
@@ -245,6 +256,8 @@ function BoardInner({ me, teams, teamId }: { me: Me; teams?: TeamRecord[]; teamI
         me={me}
         task={form?.task}
         defaultAssigneeId={p.query.personId}
+        assignable={board.data.people}
+        teamId={board.data.team.id}
         onClose={(saved) => {
           setForm(null);
           if (saved) toast(form?.task ? 'Task updated.' : 'Task added.', 'success');
@@ -252,6 +265,7 @@ function BoardInner({ me, teams, teamId }: { me: Me; teams?: TeamRecord[]; teamI
       />
       <ImportDialog
         open={importOpen}
+        teamId={board.data.team.id}
         onClose={(created) => {
           setImportOpen(false);
           if (created) toast(`${created} ${created === 1 ? 'task' : 'tasks'} added.`, 'success');

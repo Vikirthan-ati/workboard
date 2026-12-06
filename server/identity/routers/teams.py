@@ -63,8 +63,8 @@ def create_team(
     Body: {name, initial_manager_person_id, reason, standup_channel_id}. The reason is required and goes to the
     audit log; so is the standup channel (the team's suggestions are read from it). The person must be active, on no
     team, and not already a manager; they become the team's manager.
-    Errors: 409 `team_name_taken` (names are unique, ignoring case); 409 `person_inactive`,
-    `already_manager` or `already_on_team`; 422 `name_required`, `channel_required`, `invalid_channel`;
+    Errors: 409 `team_name_taken` (team slugs are unique); 409 `person_inactive`,
+    `already_manager` or `already_on_team`; 422 `name_required`, `team_name_reserved`, `channel_required`, `invalid_channel`;
     404 `person_not_found`.
     """
     team_id = uuid.uuid4()
@@ -74,7 +74,25 @@ def create_team(
     return _team_response(*teams.get_team_with_count(db, team_id))
 
 
-@router.patch("/{team_id}/standup-channel", response_model=schemas.TeamResponse)
+@router.patch("/{team_id}/name", response_model=schemas.TeamResponse)
+def rename_team(
+    team_id: uuid.UUID,
+    body: schemas.TeamRename,
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Rename a team.
+
+    Who: an admin, or the manager of this team (403 `forbidden`).
+    Body: {name, reason}. The reason goes to the audit log; an admin must give one.
+    Errors: 409 `same_name` (no change), 409 `team_name_taken` (team slugs are unique);
+    422 `name_required`, `team_name_reserved`; 404 `team_not_found`.
+    """
+    teams.rename_team(db, actor, team_id, body.name, body.reason)
+    return _team_response(*teams.get_team_with_count(db, team_id))
+
+
+@router.patch("/{team_id}/standup-channel",response_model=schemas.TeamResponse)
 def change_standup_channel(
     team_id: uuid.UUID,
     body: schemas.StandupChannelChange,
@@ -109,6 +127,22 @@ def change_manager(
     return _team_response(*teams.get_team_with_count(db, team_id))
 
 
+@router.post("/{team_id}/restore", response_model=schemas.TeamResponse)
+def restore_team(
+    team_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Bring a soft-deleted team back, together with every task and team_lead row deleted at the same moment.
+
+    Who: admins only (403 `forbidden`).
+    Errors: 404 `team_not_found`, 409 `team_not_deleted`.
+    Returns the restored team.
+    """
+    teams.restore_team(db, actor, team_id)
+    return _team_response(*teams.get_team_with_count(db, team_id))
+
+
 @router.delete("/{team_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_team(
     team_id: uuid.UUID,
@@ -116,13 +150,12 @@ def delete_team(
     db: Session = Depends(get_db),
     actor: Person = Depends(get_current_person),
 ):
-    """Delete a team for good. This cannot be undone.
+    """Soft-delete a team. Its people go back to no team; tasks and lead rows are hidden but kept.
+    An admin can restore the team and all tasks deleted with it via POST /teams/{id}/restore.
 
     Who: admins only (403 `forbidden`).
     Body: {confirm_name, reason}. `confirm_name` must be the team's name typed exactly (422
     `confirmation_mismatch` otherwise), so a stray click cannot delete a team.
-    What happens: the team's tasks and their timelines are erased, its people go back to no team, and its manager
-    goes back to being a plain member (an admin keeps admin). The audit log keeps one record of the deletion.
     Returns 204 with no body.
     """
     teams.delete_team(db, actor, team_id, body.confirm_name, body.reason)

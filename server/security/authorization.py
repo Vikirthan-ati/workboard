@@ -2,7 +2,7 @@
 from typing import NamedTuple
 
 from core.exceptions import AppError
-from models import ROLE_MANAGER, Person, Task, Team
+from models import ROLE_MANAGER, ROLE_MEMBER, ROLE_NEXT_LEVEL, Person, Task, Team
 
 
 def is_admin(person: Person) -> bool:
@@ -10,8 +10,8 @@ def is_admin(person: Person) -> bool:
 
 
 def can_login(person: Person) -> bool:
-    """Only active managers and admins sign in. Everyone else in the directory is an assignee."""
-    return person.active and (person.is_admin or person.role == ROLE_MANAGER)
+    """Only active managers, next-level managers and admins sign in. Everyone else in the directory is an assignee."""
+    return person.active and (person.is_admin or person.role in (ROLE_MANAGER, ROLE_NEXT_LEVEL))
 
 
 def require_admin(actor: Person) -> None:
@@ -20,18 +20,52 @@ def require_admin(actor: Person) -> None:
 
 
 def can_manage_team(actor: Person, team: Team) -> bool:
-    """Membership changes: an admin on any team, a manager on the team they run.
-
-    Board actions (create, move) are a separate, stricter rule below: admins only read boards they do not run."""
-    return is_admin(actor) or team.manager_id == actor.id
+    """The one rule for a team: you may see it and act on it (members, board, tasks, standups) if you are an admin, you
+    manage it, or you are a next-level manager who leads it. Everything below that is about a team goes through this."""
+    return is_admin(actor) or team.manager_id == actor.id or team.id in actor.lead_team_ids
 
 
 def require_team_access(actor: Person, team: Team) -> None:
     if not can_manage_team(actor, team):
-        raise AppError("forbidden", "You can only manage your own team.", 403)
+        raise AppError("forbidden", "You can only manage a team you run or lead.", 403)
 
 
-# ---- boards and tasks: stricter than membership. An admin reads every board but acts only on the team they run ----
+# ---- roles: the ladder (plan/TEAM_HIERARCHY.md section 2) ----
+
+ROLE_NONE = "none"  # in the directory, on no team, not an admin
+ROLE_ADMIN = "admin"
+# A role moves one step at a time, because a next-level manager manages managers, not members.
+ROLE_STEPS: dict[str, set[str]] = {
+    ROLE_NONE: {ROLE_MEMBER, ROLE_MANAGER},
+    ROLE_MEMBER: {ROLE_MANAGER},
+    ROLE_MANAGER: {ROLE_MEMBER, ROLE_NEXT_LEVEL},
+    ROLE_NEXT_LEVEL: {ROLE_MANAGER, ROLE_ADMIN},
+    ROLE_ADMIN: {ROLE_NEXT_LEVEL},
+}
+
+
+def effective_role(person: Person) -> str:
+    """The rung of the ladder a person is on. An admin who is on a team (or runs one) stays on their team rung until changed."""
+    if person.role == ROLE_MEMBER and person.team_id is None:
+        return ROLE_ADMIN if person.is_admin else ROLE_NONE
+    return person.role
+
+
+def require_role_change(actor: Person, target: Person, to: str) -> None:
+    """An admin may take any step. A next-level manager may only switch someone between Member and Manager, and only on
+    a team they lead. Nobody else changes roles."""
+    now = effective_role(target)
+    if not is_admin(actor):
+        team_step = now in (ROLE_MEMBER, ROLE_MANAGER) and to in (ROLE_MEMBER, ROLE_MANAGER)
+        if not (team_step and target.team_id in actor.lead_team_ids):
+            raise AppError("forbidden", "You can only switch people between Member and Manager on teams you lead.", 403)
+    if to == now:
+        raise AppError("role_unchanged", "That person already has that role.", 409)
+    if to not in ROLE_STEPS[now]:
+        raise AppError("invalid_role_step", "A role moves one step at a time.", 409)
+
+
+# ---- boards and tasks: the same rule as membership ----
 
 DELETABLE_STATUSES = ("todo", "in_progress")
 
@@ -66,33 +100,32 @@ _TRANSITIONS: dict[str, dict[str, tuple[str, str, bool]]] = {
 
 
 def can_view_team(actor: Person, team: Team) -> bool:
-    return is_admin(actor) or team.manager_id == actor.id
+    return can_manage_team(actor, team)
 
 
 def can_act(actor: Person, team: Team) -> bool:
-    """Create, edit, move, delete and comment: only the team's own manager."""
-    return team.manager_id == actor.id
+    """Create, edit, move, delete and comment: the team's manager, a lead of the team, or any admin."""
+    return can_manage_team(actor, team)
 
 
 def can_sync_standups(actor: Person, team: Team) -> bool:
-    """Read a team's standup channel and propose suggestions: the team's manager, or any admin (to check the connection or
-    to look before the manager does). It only stores suggestions for the manager to review; it never creates a task."""
-    return is_admin(actor) or team.manager_id == actor.id
+    """Read people's standups and propose suggestions. It only stores suggestions to review; it never creates a task."""
+    return can_manage_team(actor, team)
 
 
 def require_view_team(actor: Person, team: Team) -> None:
     if not can_view_team(actor, team):
-        raise AppError("forbidden", "You can only see your own team's board.", 403)
+        raise AppError("forbidden", "You can only see the board of a team you run or lead.", 403)
 
 
 def require_sync_standups(actor: Person, team: Team) -> None:
     if not can_sync_standups(actor, team):
-        raise AppError("forbidden", "Only the team's manager or an admin can sync its standups.", 403)
+        raise AppError("forbidden", "Only the team's manager, its lead or an admin can sync its standups.", 403)
 
 
 def require_act(actor: Person, team: Team) -> None:
     if not can_act(actor, team):
-        raise AppError("forbidden", "Only the team's manager can change its tasks.", 403)
+        raise AppError("forbidden", "Only the team's manager, its lead or an admin can change its tasks.", 403)
 
 
 def can_delete_task(actor: Person, team: Team, status: str) -> bool:
@@ -100,7 +133,7 @@ def can_delete_task(actor: Person, team: Team, status: str) -> bool:
 
 
 def can_comment(actor: Person, team: Team, status: str) -> bool:
-    """The team's manager and any admin (on any team's board) may comment, until the task is Done."""
+    """Anyone who may act on the team may comment, until the task is Done."""
     return can_view_team(actor, team) and status != "done"
 
 

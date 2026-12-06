@@ -1,8 +1,8 @@
 import uuid
 from datetime import datetime
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from identity.states import MAX_CHANNEL_ID_LENGTH, MAX_REASON_LENGTH
 
@@ -32,6 +32,13 @@ class PersonResponse(BaseModel):
     team_name: str | None
     # Tasks assigned to them that are not Done. Only the team members list fills it in; everywhere else it is null.
     open_task_count: int | None = None
+    # The teams a next-level manager leads; empty for everyone else.
+    lead_team_ids: list[uuid.UUID] = []
+
+    @field_validator("lead_team_ids", mode="before")
+    @classmethod
+    def _in_a_stable_order(cls, ids):
+        return sorted(ids, key=str)
 
 
 class DirectorySyncResponse(BaseModel):
@@ -100,6 +107,11 @@ class StandupChannelChange(BaseModel):
     reason: str | None = Field(default=None, max_length=MAX_REASON_LENGTH)  # an admin must give one; the service checks
 
 
+class TeamRename(BaseModel):
+    name: str = Field(max_length=100)
+    reason: str | None = Field(default=None, max_length=MAX_REASON_LENGTH)  # an admin must give one; the service checks
+
+
 class TeamDelete(BaseModel):
     confirm_name: str = Field(min_length=1, max_length=100)
     reason: str = Field(max_length=MAX_REASON_LENGTH)
@@ -122,6 +134,23 @@ class MemberRemove(BaseModel):
 class AdminToggle(BaseModel):
     is_admin: bool
     reason: str = Field(max_length=MAX_REASON_LENGTH)
+
+
+class RoleChange(BaseModel):
+    """The role to move to. `team_id` is for a person who sits on no team yet (to Member or Manager); `replacement_id`
+    is the member who takes over when a manager steps down."""
+
+    role: Literal["member", "manager", "next_level", "admin"]
+    reason: str | None = Field(default=None, max_length=MAX_REASON_LENGTH)
+    team_id: uuid.UUID | None = None
+    replacement_id: uuid.UUID | None = None
+
+
+class LeadsSet(BaseModel):
+    """The whole set of teams a next-level manager leads; an empty list ends all of them."""
+
+    team_ids: list[uuid.UUID] = Field(max_length=200)
+    reason: str | None = Field(default=None, max_length=MAX_REASON_LENGTH)
 
 
 class AuditEntryResponse(BaseModel):

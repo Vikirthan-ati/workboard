@@ -1,10 +1,15 @@
 """Audit action names written to access_audit_log."""
 TEAM_CREATE = "team.create"
-TEAM_MANAGER_CHANGE = "team.manager_change"
+TEAM_RENAME = "team.rename"
+TEAM_MANAGER_CHANGE ="team.manager_change"
 TEAM_STANDUP_CHANNEL_CHANGE = "team.standup_channel_change"
 TEAM_DELETE = "team.delete"
+TEAM_RESTORE = "team.restore"
 MEMBER_ADD = "member.add"
 MEMBER_REMOVE = "member.remove"
+PERSON_ROLE = "person.role"
+TEAM_LEAD_ADD = "team.lead_add"
+TEAM_LEAD_REMOVE = "team.lead_remove"
 ADMIN_GRANT = "admin.grant"
 ADMIN_REVOKE = "admin.revoke"
 DIRECTORY_SYNC = "directory.sync"  # one run of the people sync from Slack; the counts are in the entry's details
@@ -12,6 +17,7 @@ DIRECTORY_SYNC = "directory.sync"  # one run of the people sync from Slack; the 
 # delete entry carries a snapshot of the task and that timeline in `details`.
 TASK_DELETE = "task.delete"
 TASK_REASSIGN = "task.reassign"
+TASK_RESTORE = "task.restore"
 
 # Written by the auth feature when someone signs in with Google: the actor is the person, nothing else is stored.
 AUTH_LOGIN = "auth.login"

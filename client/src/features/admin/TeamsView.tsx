@@ -12,13 +12,14 @@ import { errorMessage } from '../../services/api';
 import { useToast } from '../../app/components/ui/toast';
 import { AddMemberDialog, filterMembers, PeopleFilters, PeopleHeader, PullFromSlackDialog, TeamSection, type RoleFilter } from '../team';
 import { RemoveMemberDialog } from '../team/RemoveMemberDialog';
-import { AdminsPanel } from './AdminsPanel';
 import { AuditLog } from './AuditLog';
 import { CreateTeamDialog } from './CreateTeamDialog';
 import { DeleteTeamDialog } from './DeleteTeamDialog';
 import { EditStandupChannelDialog } from './EditStandupChannelDialog';
+import { RenameTeamDialog } from './RenameTeamDialog';
 import { AdminToggleDialog, ManagerChangeDialog } from './PersonDialogs';
 import { useAllTeamMembers, useStandupChannels, useSyncPeople, useTeams } from './hooks';
+import { ManageUsersPanel } from './ManageUsersPanel';
 
 /**
  * The admin's portal: every team as a collapsible group with its people, a search box and role filter, a Manager /
@@ -27,7 +28,8 @@ import { useAllTeamMembers, useStandupChannels, useSyncPeople, useTeams } from '
  */
 export function TeamsView() {
   const { data: me } = useCurrentUser();
-  const teams = useTeams(!!me?.isAdmin);
+  const canManage = !!me?.isAdmin || !!me?.isNextLevel;
+  const teams = useTeams(canManage);
   const list = teams.data ?? [];
   const memberQueries = useAllTeamMembers(list);
   const channelNames = new Map((useStandupChannels(!!me?.isAdmin).data ?? []).map((c) => [c.id, c.name]));
@@ -57,13 +59,14 @@ export function TeamsView() {
   }
   const [deleting, setDeleting] = useState<TeamRecord | null>(null);
   const [editingChannel, setEditingChannel] = useState<TeamRecord | null>(null);
+  const [renaming, setRenaming] = useState<TeamRecord | null>(null);
   const [removing, setRemoving] = useState<{ team: TeamRecord; person: PersonRecord } | null>(null);
   const [promoting, setPromoting] = useState<{ team: TeamRecord; person: PersonRecord } | null>(null);
   const [adminChange, setAdminChange] = useState<{ person: PersonRecord; isAdmin: boolean } | null>(null);
 
   if (!me) return <PageLoading />;
-  if (!me.isAdmin) {
-    return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Admins only">Teams are managed by org admins.</Alert></div>;
+  if (!canManage) {
+    return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Managers only">Manage is available to admins and next-level managers.</Alert></div>;
   }
 
   const failed = memberQueries.find((q) => q.isError);
@@ -80,24 +83,24 @@ export function TeamsView() {
     <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-5 px-6 py-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Teams</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Manage</h1>
           <p className="mt-0.5 text-base text-ink-muted">
             {teams.data ? `${list.length} ${list.length === 1 ? 'team' : 'teams'}, ${people} ${people === 1 ? 'person' : 'people'}` : ''}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" disabled={syncPeople.isPending} onClick={runSyncPeople}>
+          {me.isAdmin && <Button variant="outline" disabled={syncPeople.isPending} onClick={runSyncPeople}>
             <ArrowsClockwise size={14} aria-hidden />{syncPeople.isPending ? 'Syncing people…' : 'Sync people from Slack'}
-          </Button>
-          <Button onClick={() => setCreating(true)}><Plus size={14} aria-hidden />Create team</Button>
+          </Button>}
+          {me.isAdmin && <Button onClick={() => setCreating(true)}><Plus size={14} aria-hidden />Create team</Button>}
         </div>
       </div>
 
       <Tabs defaultValue="teams">
         <TabsList>
           <TabsTrigger value="teams">Teams</TabsTrigger>
-          <TabsTrigger value="admins">Admins</TabsTrigger>
-          <TabsTrigger value="audit">Audit log</TabsTrigger>
+          <TabsTrigger value="users">Users</TabsTrigger>
+          {me.isAdmin && <TabsTrigger value="audit">Audit log</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="teams" className="mt-4">
@@ -113,7 +116,7 @@ export function TeamsView() {
           ) : (
             <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-raised">
               <PeopleFilters search={search} onSearch={setSearch} role={role} onRole={setRole} />
-              <PeopleHeader adminControls />
+              <PeopleHeader adminControls={me.isAdmin} />
               {visible.map(({ team, all, shown }) => (
                 <TeamSection
                   key={team.id}
@@ -122,12 +125,13 @@ export function TeamsView() {
                   totalMembers={all.length}
                   onAdd={() => setAdding(team)}
                   onPullFromSlack={() => setPulling(team)}
-                  onDeleteTeam={() => setDeleting(team)}
+                  onDeleteTeam={me.isAdmin ? () => setDeleting(team) : undefined}
                   onEditChannel={() => setEditingChannel(team)}
+                  onRename={() => setRenaming(team)}
                   channelName={team.standupChannelId ? channelNames.get(team.standupChannelId) : undefined}
                   onRemove={(person) => setRemoving({ team, person })}
-                  onMakeManager={(person) => setPromoting({ team, person })}
-                  onToggleAdmin={(person, isAdmin) => setAdminChange({ person, isAdmin })}
+                  onMakeManager={me.isAdmin ? (person) => setPromoting({ team, person }) : undefined}
+                  onToggleAdmin={me.isAdmin ? (person, isAdmin) => setAdminChange({ person, isAdmin }) : undefined}
                 />
               ))}
               {visible.length === 0 && <p className="px-5 py-10 text-center text-sm text-ink-subtle">No one matches that search.</p>}
@@ -136,7 +140,7 @@ export function TeamsView() {
           </ErrorBoundary>
         </TabsContent>
 
-        <TabsContent value="admins" className="mt-4"><ErrorBoundary label="The admins list"><AdminsPanel currentUserId={me.user.id} /></ErrorBoundary></TabsContent>
+        <TabsContent value="users" className="mt-4"><ErrorBoundary label="The users list"><ManageUsersPanel teams={list} members={memberQueries.flatMap((query) => query.data ?? [])} isAdmin={me.isAdmin} leadTeamIds={me.leadTeamIds} /></ErrorBoundary></TabsContent>
 
         <TabsContent value="audit" className="mt-4"><ErrorBoundary label="The audit log"><AuditLog /></ErrorBoundary></TabsContent>
       </Tabs>
@@ -144,6 +148,7 @@ export function TeamsView() {
       <CreateTeamDialog open={creating} onClose={() => setCreating(false)} />
       <DeleteTeamDialog team={deleting} onClose={() => setDeleting(null)} />
       <EditStandupChannelDialog team={editingChannel} onClose={() => setEditingChannel(null)} />
+      <RenameTeamDialog team={renaming} onClose={() => setRenaming(null)} />
       {adding && <AddMemberDialog open teamId={adding.id} teamName={adding.name} reasonOptional onClose={() => setAdding(null)} />}
       <PullFromSlackDialog
         team={pulling}

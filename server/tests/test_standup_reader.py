@@ -29,13 +29,15 @@ def standup_db(tmp_path, monkeypatch):
     conn.executescript(
         """
         INSERT INTO channels VALUES (1, 'C_NPI', 'standup-npi'), (2, 'C_OTHER', 'standup-other');
-        INSERT INTO persons VALUES (1, 'Asha', 'U_ASHA', 'asha@example.org'), (2, 'Ravi', NULL, NULL);
-        INSERT INTO standups VALUES (1, 1, '2026-10-05'), (2, 1, '2026-10-12'), (3, 2, '2026-10-12');
+        INSERT INTO persons VALUES
+            (1, 'Asha', 'U_ASHA', 'asha@example.org'), (2, 'Ravi', NULL, NULL), (3, 'Mira', NULL, 'mira@example.org');
+        INSERT INTO standups VALUES (1, 1, '2026-10-05'), (2, 1, '2026-10-12'), (3, 2, '2026-10-12'), (4, 2, '2026-10-12');
         INSERT INTO submissions VALUES
             (10, 1, 1, 'old work', 'old plan', '', NULL, 'raw old', 0, 'bot', '2026-10-05 04:00:00'),
             (11, 2, 1, NULL, 'build the jig', 'waiting on parts', NULL, 'raw new', 1, 'slackbot_modal', '2026-10-14 04:09:21'),
             (12, 2, 2, NULL, NULL, NULL, 'combined text', 'raw ravi', 0, 'thread_reply', 'not a time'),
-            (13, 3, 1, NULL, 'other channel plan', NULL, NULL, 'raw other', 0, 'bot', '2026-10-12 04:00:00');
+            (13, 3, 1, NULL, 'other channel plan', NULL, NULL, 'raw other', 0, 'bot', '2026-10-12 04:00:00'),
+            (14, 4, 3, NULL, 'email fallback', NULL, NULL, 'raw Mira', 0, 'bot', '2026-10-12 05:00:00');
         """
     )
     conn.commit()
@@ -59,6 +61,12 @@ def test_it_reads_one_channels_submissions_since_a_date_oldest_first(standup_db)
     assert rows[1].posted_at is None  # an unreadable time is None, not an error
     assert ravi.email is None and ravi.slack_user_id is None
     assert ravi.this_week is None and ravi.combined == "combined text" and ravi.is_late_reply is False
+
+
+def test_it_reads_people_across_channels_by_slack_id_and_email_fallback(standup_db):
+    rows = reader.list_submissions_for(["U_ASHA"], ["MIRA@example.org"], date(2026, 10, 12))
+
+    assert [row.id for row in rows] == [11, 13, 14]  # 13 is another channel; 10 is older than the cutoff
 
 
 def test_it_lists_the_channels_by_name(standup_db):

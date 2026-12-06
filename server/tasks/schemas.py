@@ -16,6 +16,7 @@ class TaskCreate(BaseModel):
     priority: Priority = "medium"
     due_at: date | None = None
     assignee_id: uuid.UUID
+    team_id: uuid.UUID | None = None
     support_id: uuid.UUID | None = None
     project: str | None = Field(default=None, max_length=MAX_LABEL_LENGTH)
     stage: str | None = Field(default=None, max_length=MAX_LABEL_LENGTH)

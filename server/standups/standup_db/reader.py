@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from functools import lru_cache
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, bindparam, create_engine, text
 from sqlalchemy.pool import NullPool
 
 from core.config import get_settings
@@ -82,6 +82,46 @@ def list_submissions(channel_id: str, since: date) -> list[Submission]:
             Submission(
                 id=r.id,
                 # SQLite hands dates back as text, other databases as dates: str() then parse works for both.
+                standup_date=date.fromisoformat(str(r.standup_date)),
+                person_name=r.display_name,
+                email=r.email,
+                slack_user_id=r.slack_user_id,
+                last_week=r.last_week,
+                this_week=r.this_week,
+                blockers=r.blockers,
+                combined=r.combined,
+                raw_content=r.raw_content,
+                is_late_reply=bool(r.is_late_reply),
+                source=r.source,
+                posted_at=_moment(r.created_at),
+            )
+            for r in rows
+        ]
+
+
+def list_submissions_for(slack_ids: list[str], emails: list[str], since: date) -> list[Submission]:
+    """Read recent submissions from any channel for matching Slack ids or fallback emails."""
+    query = text(
+        """
+        SELECT s.id, st.standup_date, p.display_name, p.email, p.slack_user_id,
+               s.last_week, s.this_week, s.blockers, s.combined, s.raw_content, s.is_late_reply, s.source, s.created_at
+        FROM submissions s
+        JOIN standups st ON st.id = s.standup_id
+        JOIN persons p ON p.id = s.person_id
+        WHERE st.standup_date >= :since
+          AND (p.slack_user_id IN :slack_ids OR (p.slack_user_id IS NULL AND lower(p.email) IN :emails))
+        ORDER BY st.standup_date, s.id
+        """
+    ).bindparams(bindparam("slack_ids", expanding=True), bindparam("emails", expanding=True))
+    with _engine().connect() as conn:
+        rows = conn.execute(query, {
+            "slack_ids": list(dict.fromkeys(slack_ids)),
+            "emails": [email.lower() for email in dict.fromkeys(emails)],
+            "since": since.isoformat(),
+        })
+        return [
+            Submission(
+                id=r.id,
                 standup_date=date.fromisoformat(str(r.standup_date)),
                 person_name=r.display_name,
                 email=r.email,

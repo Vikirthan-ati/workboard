@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 
 from core.config import settings
 from models import Person, Team
+from identity.services.lookup import get_team
+from security.authorization import require_act
 from tasks.services.lookup import own_team
 from tasks.states import MAX_LABEL_LENGTH, MAX_TITLE_LENGTH
 
@@ -46,9 +48,11 @@ def email_from_label(text: str) -> str | None:
     return text if "@" in text else f"{text}@{settings.allowed_email_domain}"
 
 
-def template_for(db: Session, actor: Person) -> bytes:
-    """The template for the actor's own team; anyone who could not create a task there is refused."""
-    return build_template(db, own_team(db, actor))
+def template_for(db: Session, actor: Person, team_id=None) -> bytes:
+    """The template for the actor's own or selected team; task access is checked either way."""
+    team = own_team(db, actor) if team_id is None else get_team(db, team_id)
+    require_act(actor, team)
+    return build_template(db, team)
 
 
 def build_template(db: Session, team: Team) -> bytes:

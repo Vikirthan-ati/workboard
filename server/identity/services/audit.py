@@ -41,7 +41,10 @@ def names_for(db: Session, entries: list[AccessAuditLog]) -> tuple[dict[uuid.UUI
     person_ids = {i for e in entries for i in (e.actor_id, e.person_id) if i}
     team_ids = {e.team_id for e in entries if e.team_id}
     people = dict(db.execute(select(Person.id, Person.name).where(Person.id.in_(person_ids))).all()) if person_ids else {}
-    teams = dict(db.execute(select(Team.id, Team.name).where(Team.id.in_(team_ids))).all()) if team_ids else {}
+    teams = (  # a deleted team still has a name in the log
+        dict(db.execute(select(Team.id, Team.name).where(Team.id.in_(team_ids)).execution_options(include_deleted=True)).all())
+        if team_ids else {}
+    )
     return people, teams
 
 

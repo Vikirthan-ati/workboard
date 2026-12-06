@@ -17,6 +17,7 @@ from identity.services import audit
 from identity.services.lookup import get_person, get_team
 from models import ROLE_MANAGER, Person, Task, Team
 from security.authorization import is_admin, require_team_access
+from standups.services.suggestions import move_person_suggestions
 
 
 # ---- queries ----
@@ -81,6 +82,7 @@ def _put_on_team(db: Session, actor: Person, team: Team, person: Person, reason_
     if person.role == ROLE_MANAGER:
         raise AppError("person_unavailable", f"{person.name} is a manager and cannot be added as a member.", 409)
     person.team_id = team.id
+    move_person_suggestions(db, person.id, team.id)
     audit.record(db, actor, states.MEMBER_ADD, team_id=team.id, person_id=person.id, reason=reason_text)
 
 
@@ -89,6 +91,7 @@ def remove_member(db: Session, actor: Person, team_id: uuid.UUID, person_id: uui
     whose assignee is no longer on the task's team is the one that "needs a new owner", so nothing is stored here."""
     person, team, reason_text = _prepare_change(db, actor, team_id, person_id, reason)
     person.team_id = None
+    move_person_suggestions(db, person.id, None)
     audit.record(db, actor, states.MEMBER_REMOVE, team_id=team.id, person_id=person.id, reason=reason_text)
     db.commit()
 

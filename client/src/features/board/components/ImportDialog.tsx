@@ -14,6 +14,8 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024; // the server's limit
 
 interface Props {
   open: boolean;
+  /** The selected team board. A manager's own board needs no explicit id. */
+  teamId?: string;
   /** `created` is the number of tasks added; undefined when the dialog was just closed. */
   onClose: (created?: number) => void;
 }
@@ -22,7 +24,7 @@ interface Props {
  * Bulk upload: download the template (its dropdowns are built from the team as it is now), fill it in, upload it.
  * The upload is checked first and its tasks listed; nothing is added until the manager confirms. All or nothing.
  */
-export function ImportDialog({ open, onClose }: Props) {
+export function ImportDialog({ open, teamId, onClose }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [rows, setRows] = useState<ImportRowError[]>([]);
@@ -51,7 +53,7 @@ export function ImportDialog({ open, onClose }: Props) {
     setDownloading(true);
     setMessage(null);
     try {
-      const url = URL.createObjectURL(await downloadImportTemplate());
+      const url = URL.createObjectURL(await downloadImportTemplate(teamId));
       const link = document.createElement('a');
       link.href = url;
       link.download = 'workboard-tasks-template.xlsx';
@@ -78,8 +80,8 @@ export function ImportDialog({ open, onClose }: Props) {
       setRows(importRowErrors(err));
     };
     const onSettled = () => { sending.current = false; };
-    if (!preview) check.mutate(file, { onSuccess: showPreview, onError, onSettled });
-    else upload.mutate({ file, rows: [...picked] }, { onSuccess: (created) => onClose(created), onError, onSettled });
+    if (!preview) check.mutate({ file, teamId }, { onSuccess: showPreview, onError, onSettled });
+    else upload.mutate({ file, rows: [...picked], teamId }, { onSuccess: (created) => onClose(created), onError, onSettled });
   }
 
   /** Every task starts ticked; the manager unticks what to leave out. */

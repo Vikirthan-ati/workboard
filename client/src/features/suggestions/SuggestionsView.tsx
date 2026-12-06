@@ -6,6 +6,7 @@ import { Button } from '../../app/components/ui/button';
 import { EmptyState } from '../../app/components/ui/empty-state';
 import { useToast } from '../../app/components/ui/toast';
 import { formatDateTime } from '../../app/lib/format';
+import { setSharedTeamSelection, useSharedTeamSelection } from '../../app/lib/teamSelection';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../app/components/ui/select';
 import type { Me, Suggestion, TeamRecord } from '../../app/types/types';
 import { useCurrentUser } from '../../hooks';
@@ -22,34 +23,35 @@ import { useRejectSuggestion, useRestoreSuggestion, useSuggestions, useSuggestTa
 const teamOption = (t: TeamRecord) => `${t.name} (${t.manager?.displayName ?? 'No manager'})`;
 
 /**
- * Who sees which team's suggestions: a manager their own team (and may act on it); an admin any team, picked from a
- * dropdown, read-only unless it is the team they run. The server decides what may be done; this only picks the team.
+ * Who sees which team's suggestions: a manager their own team; an admin or next-level manager any team they can manage,
+ * picked from a dropdown. Those roles may act on the selected team's suggestions; the server enforces the same access.
  */
 export function SuggestionsView() {
   const { data: me } = useCurrentUser();
-  const teams = useTeams(!!me?.isAdmin);
-  const [pickedTeam, setPickedTeam] = useState<string>();
+  const canPickTeam = !!me?.isAdmin || !!me?.isNextLevel;
+  const teams = useTeams(canPickTeam);
+  const [sharedTeam] = useSharedTeamSelection();
 
   if (!me) return <PageLoading />;
-  if (!me.isManager && !me.isAdmin) {
-    return <div className="mx-auto max-w-[720px] p-8"><Alert variant="info" title="Suggestions are for team managers">Only the manager of a team (or an admin, read-only) sees the tasks suggested from its standups.</Alert></div>;
+  if (!me.isManager && !me.isAdmin && !me.isNextLevel) {
+    return <div className="mx-auto max-w-[720px] p-8"><Alert variant="info" title="Suggestions are for team managers">Only team managers, next-level managers, and admins can view team suggestions.</Alert></div>;
   }
   const ownTeamId = me.isManager ? me.team?.id : undefined;
-  const teamId = me.isAdmin ? pickedTeam ?? ownTeamId ?? teams.data?.[0]?.id : ownTeamId;
+  const teamId = canPickTeam ? teams.data?.find((t) => t.id === sharedTeam)?.id ?? ownTeamId ?? teams.data?.[0]?.id : ownTeamId;
   if (!teamId) {
-    if (me.isAdmin && teams.isError) return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Could not load teams">{errorMessage(teams.error)}</Alert></div>;
-    if (me.isAdmin && !teams.data) return <PageLoading label="Loading teams…" />;
-    return <div className="mx-auto max-w-[720px] p-8"><EmptyState icon={ListChecks} title={me.isAdmin ? 'No teams yet' : 'No team yet'} description={me.isAdmin ? 'Create a team in the Teams portal first.' : 'You do not run a team yet.'} /></div>;
+    if (canPickTeam && teams.isError) return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Could not load teams">{errorMessage(teams.error)}</Alert></div>;
+    if (canPickTeam && !teams.data) return <PageLoading label="Loading teams…" />;
+    return <div className="mx-auto max-w-[720px] p-8"><EmptyState icon={ListChecks} title={canPickTeam ? 'No teams yet' : 'No team yet'} description={canPickTeam ? 'Create a team in Manage first.' : 'You do not run a team yet.'} /></div>;
   }
-  return <SuggestionsPage key={teamId} me={me} teamId={teamId} canAct={teamId === ownTeamId} teams={me.isAdmin ? teams.data : undefined} onTeam={setPickedTeam} />;
+  return <SuggestionsPage me={me} teamId={teamId} canAct={canPickTeam || teamId === ownTeamId} teams={canPickTeam ? teams.data : undefined} onTeam={(id) => setSharedTeamSelection(id)} />;
 }
 
 interface PageProps {
   me: Me;
   teamId: string;
-  /** The caller runs this team: they can sync, tick, edit, reject, restore and add. Otherwise the page only reads. */
+  /** The caller may manage this team: they can sync, tick, edit, reject, restore and add. */
   canAct: boolean;
-  /** An admin's team dropdown; left out for a manager. */
+  /** The team dropdown for admins and next-level managers; left out for a team manager. */
   teams?: TeamRecord[];
   onTeam: (teamId: string) => void;
 }
@@ -78,7 +80,7 @@ function SuggestionsPage({ me, teamId, canAct, teams, onTeam }: PageProps) {
   if (page.isError) return <div className="mx-auto max-w-[720px] p-8"><Alert variant="danger" title="Could not load suggestions">{errorMessage(page.error)}</Alert></div>;
   if (!page.data) return <PageLoading label="Loading suggestions…" />;
 
-  const { people, standupChannelId, lastSyncedAt, standupProblem } = page.data;
+  const { people, lastSyncedAt, standupProblem } = page.data;
   const waiting = (p: (typeof people)[number]) => p.suggestions.filter((s) => s.state === 'pending').length;
   const current = people.find((p) => p.person.id === personId) ?? people.find((p) => waiting(p) > 0) ?? people[0];
   // A suggestion that has since been added, rejected or removed cannot stay ticked.
@@ -103,11 +105,24 @@ function SuggestionsPage({ me, teamId, canAct, teams, onTeam }: PageProps) {
   const runSuggest = (personId: string | undefined, done: string) => {
     if (syncing.current) return;
     syncing.current = true;
-    suggest.mutate(personId, { onSuccess: () => toast(done, 'success'), onError: fail, onSettled: () => { syncing.current = false; } });
+    const before = new Set(people.flatMap((p) => p.suggestions.map((s) => s.id)));
+    suggest.mutate(personId, {
+      onSuccess: (updated) => {
+        const generated = updated.people.reduce((count, p) => count + p.suggestions.filter((s) => s.state === 'pending' && !before.has(s.id)).length, 0);
+        if (generated === 0) {
+          const personName = personId ? nameOf(personId) : 'the team';
+          toast(`No new task suggestions were generated for ${personName}.`, 'teal');
+        } else {
+          toast(done, 'success');
+        }
+      },
+      onError: fail,
+      onSettled: () => { syncing.current = false; },
+    });
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-5 px-6 py-6">
+    <div className="mx-auto flex w-full max-w-[1800px] flex-col gap-5 px-6 py-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-xl font-semibold text-ink">Suggestions</h1>
@@ -127,14 +142,14 @@ function SuggestionsPage({ me, teamId, canAct, teams, onTeam }: PageProps) {
           )}
           <Button
             variant="outline"
-            disabled={sync.isPending || suggest.isPending || !standupChannelId}
+            disabled={sync.isPending || suggest.isPending || people.length === 0}
             onClick={runSync}
           >
             <ArrowsClockwise size={14} aria-hidden />{sync.isPending ? 'Syncing…' : 'Sync'}
           </Button>
           <Button
             variant="outline"
-            disabled={sync.isPending || suggest.isPending || !standupChannelId}
+            disabled={sync.isPending || suggest.isPending || people.length === 0}
             onClick={() => runSuggest(undefined, 'Suggested tasks for the team.')}
           >
             <Sparkle size={14} aria-hidden />{suggest.isPending && suggest.variables === undefined ? 'Suggesting…' : 'Suggest'}
@@ -143,10 +158,9 @@ function SuggestionsPage({ me, teamId, canAct, teams, onTeam }: PageProps) {
         </div>
       </div>
 
-      {standupProblem === 'channel_empty' && (
-        <Alert variant="info" title="No standup posts found in this team’s channel">
-          Nothing has been posted this week in the channel set for this team ({standupChannelId}). Early in the week that is normal. If
-          people did post, the channel may not be the one the standup app uses: ask an admin to check it.
+      {standupProblem === 'no_posts' && (
+        <Alert variant="info" title="No standup posts found for this team">
+          No posts from this team’s people were found this week. Early in the week that is normal.
         </Alert>
       )}
       {(standupProblem === 'not_configured' || standupProblem === 'unreadable') && (
@@ -157,9 +171,7 @@ function SuggestionsPage({ me, teamId, canAct, teams, onTeam }: PageProps) {
         </Alert>
       )}
 
-      {!standupChannelId ? (
-        <EmptyState icon={ListChecks} title="No standup channel yet" description="Ask an admin to set this team’s standup channel. Suggestions are read from it." />
-      ) : people.length === 0 ? (
+      {people.length === 0 ? (
         <EmptyState icon={ListChecks} title="No one on the team yet" description="Add people to the team first; suggestions come from their standup posts." />
       ) : (
         <div className="grid items-start gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
@@ -170,7 +182,7 @@ function SuggestionsPage({ me, teamId, canAct, teams, onTeam }: PageProps) {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={sync.isPending || suggest.isPending || !standupChannelId}
+                disabled={sync.isPending || suggest.isPending}
                 onClick={() => runSuggest(current.person.id, `Suggested tasks for ${current.person.displayName}.`)}
               >
                 <Sparkle size={14} aria-hidden />{suggest.isPending && suggest.variables === current.person.id ? 'Suggesting…' : `Suggest for ${current.person.displayName}`}

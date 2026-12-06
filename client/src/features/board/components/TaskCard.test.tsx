@@ -5,7 +5,7 @@ import type { Task } from '../../../app/types/types';
 
 const person = (displayName: string) => ({ id: displayName, displayName, email: `${displayName}@example.test`, active: true });
 const task = (over: Partial<Task> = {}) =>
-  ({ id: 't', title: 'Wire harness', status: 'todo', priority: 'medium', dueAt: null, assignee: person('Ravi'), support: null, latestReason: null, ...over }) as unknown as Task;
+  ({ id: 't', title: 'Wire harness', status: 'todo', priority: 'medium', dueAt: null, creator: person('Asha'), assignee: person('Ravi'), support: null, latestReason: null, ...over }) as unknown as Task;
 
 describe('TaskCard', () => {
   it('shows the task number before the title', () => {

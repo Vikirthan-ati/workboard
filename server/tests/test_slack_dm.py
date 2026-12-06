@@ -164,7 +164,19 @@ def test_the_assignees_moves_are_limited(db, world, actor, to, status, code):
 def card_for(world, status, due=None, reviewer_note=None):
     task = Task(id=uuid.uuid4(), number=12, team_id=world["team_id"], title="Design <weld> jig", description="Ready & shared.", status=status,
                 priority="high", assignee_id=world["ravi"].id, creator_id=world["asha"].id, due_at=due)
-    return blocks.card(task, world["ravi"], reviewer_note)
+    return blocks.card(task, world["ravi"], reviewer_note, world["asha"])
+
+
+def test_the_dm_card_names_who_assigned_it_using_a_tag_or_a_name(db, world):
+    _, demo_card = card_for(world, "todo")
+    demo_context = next(b for b in demo_card if b["type"] == "context")
+    assert "Assigned by: *Asha*" in demo_context["elements"][0]["text"]
+
+    creator = world["asha"]
+    creator.slack_user_id = "UASHA1234"
+    _, tagged_card = card_for(world, "todo")
+    context = next(b for b in tagged_card if b["type"] == "context")
+    assert "Assigned by: <@UASHA1234>" in context["elements"][0]["text"]
 
 
 @pytest.mark.parametrize("status,label", [("todo", "To Do"), ("in_progress", "In Progress"), ("blocked", "Blocked"), ("review", "Review")])

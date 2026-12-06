@@ -37,12 +37,19 @@ class _Context:
 # ---- which team ----
 
 def resolve_board_team(db: Session, actor: Person, team_id: uuid.UUID | None) -> Team:
-    """A manager gets their own team and is refused another; an admin may ask for any team, else gets the one they run."""
+    """Resolve the requested team after enforcing the shared manager, lead or admin access rule."""
     own = db.scalar(select(Team).where(Team.manager_id == actor.id))
     if team_id is None or (own is not None and team_id == own.id):
         if own is not None:
             return own
         if authorization.is_admin(actor):
+            raise AppError("choose_team", "Choose a team to look at.", 400)
+        if actor.lead_team_ids:
+            led = list(db.scalars(
+                select(Team).where(Team.id.in_(actor.lead_team_ids)).order_by(Team.name, Team.id)
+            ))
+            if len(led) == 1:
+                return led[0]
             raise AppError("choose_team", "Choose a team to look at.", 400)
         raise AppError("no_team", "You are not on any team yet. Ask an admin to add you to one.", 403)
     team = get_team(db, team_id)

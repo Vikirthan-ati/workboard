@@ -6,15 +6,18 @@ the caller. Who may do what lives in security.authorization. Mirrors client/src/
 import uuid
 from datetime import date, datetime, time, timezone
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.exceptions import AppError
 from identity import states as identity_states
 from identity.services import audit
 from identity.services.lookup import get_person, get_team
-from models import Person, Task, Team
+from models import Person, SlackOutbox, Task, Team
+from models.soft_delete import mark_deleted, mark_restored
 from security import authorization
 from slack.services import dm, outbox
+from standups.services.task_links import reassign_approved_suggestion
 from tasks import states
 from tasks.services import activity
 from tasks.services.deletion_audit import record_task_deleted
@@ -36,9 +39,11 @@ def create_task(
     project: str | None = None,
     stage: str | None = None,
     start_at: date | None = None,
+    team_id: uuid.UUID | None = None,
 ) -> None:
-    """The task lands on the actor's own team; anyone else is refused (an admin who runs a team uses that team)."""
-    team = own_team(db, actor)
+    """Create on the actor's own team by default, or on an explicitly authorized team board."""
+    team = own_team(db, actor) if team_id is None else get_team(db, team_id)
+    authorization.require_act(actor, team)
     _add_task(
         db, actor, team, task_id, title, description, priority, due_at, assignee_id, today,
         support_id, project, stage, start_at,
@@ -56,10 +61,11 @@ def add_task_uncommitted(
     _add_task(db, actor, team, task_id, title, description, priority, due_at, assignee_id, today, None, None, None, start_at, announce=True)
 
 
-def import_tasks(db: Session, actor: Person, rows: list[ImportRow], today: date | None = None, dry_run: bool = False) -> None:
-    """Create every row on the actor's own team in one transaction: if any row breaks a task rule, none is saved
+def import_tasks(db: Session, actor: Person, rows: list[ImportRow], today: date | None = None, dry_run: bool = False, team_id: uuid.UUID | None = None) -> None:
+    """Create every row on the actor's own or selected team in one transaction: if any row breaks a task rule, none is saved
     and `ImportRejected` lists each row's problem. `dry_run` runs every check and then saves nothing (the preview)."""
-    team = own_team(db, actor)
+    team = own_team(db, actor) if team_id is None else get_team(db, team_id)
+    authorization.require_act(actor, team)
     errors: list[RowError] = []
     for row in rows:
         try:
@@ -185,6 +191,7 @@ def update_task(db: Session, actor: Person, task_id: uuid.UUID, changes: dict, t
             },
         )
         task.assignee_id = new_assignee.id
+        reassign_approved_suggestion(db, task.id, new_assignee.id)
         dm.record_reassignment(db, task, new_assignee, actor)  # the old card is retired and the new assignee's card queued, with this commit
     db.commit()
 
@@ -194,9 +201,26 @@ def delete_task(db: Session, actor: Person, task_id: uuid.UUID) -> None:
     authorization.require_act(actor, team)
     if not authorization.can_delete_task(actor, team, task.status):
         raise AppError("not_deletable", "A task can be deleted only while it is To Do or In Progress.", 409)
-    # The task's timeline is removed with it, so what it held is kept in the append-only audit log first.
+    # The task is hidden, not erased: its timeline stays with it and an admin can restore it. The audit log keeps a snapshot too.
     record_task_deleted(db, actor, task)
-    db.delete(task)
+    mark_deleted(task)
+    # ON DELETE CASCADE no longer fires (the row is hidden, not erased), so cancel any pending announcement explicitly.
+    pending = db.scalar(select(SlackOutbox).where(SlackOutbox.task_id == task.id, SlackOutbox.status == "pending"))
+    if pending is not None:
+        db.delete(pending)
+    db.commit()
+
+
+def restore_task(db: Session, actor: Person, task_id: uuid.UUID) -> None:
+    """Bring a deleted task back, with its timeline. Admins only; the task's team must not itself be deleted."""
+    authorization.require_admin(actor)
+    task = get_task(db, task_id, lock=True, include_deleted=True)
+    if not task.is_deleted:
+        raise AppError("task_not_deleted", "That task is not deleted.", 409)
+    if db.scalar(select(Team.id).where(Team.id == task.team_id)) is None:
+        raise AppError("team_deleted", "Restore the task's team first.", 409)
+    mark_restored(task)
+    audit.record(db, actor, identity_states.TASK_RESTORE, team_id=task.team_id, person_id=task.assignee_id, details={"task_id": str(task.id), "title": task.title})
     db.commit()
 
 

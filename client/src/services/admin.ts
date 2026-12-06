@@ -33,6 +33,26 @@ export async function searchPeople(q: string): Promise<PersonRecord[]> {
   return mapPage(data, mapPerson).items;
 }
 
+/** The full role directory for the Manage → Users tab. The workspace is intentionally unpaged in this client view. */
+export async function getPeople(): Promise<PersonRecord[]> {
+  const { data } = await apiClient.get<WirePage<WireIdentity>>('/people', { params: { limit: 200 } });
+  return mapPage(data, mapPerson).items;
+}
+
+/** Move a person one step through the role ladder. The server validates the ladder and any required team/replacement. */
+export async function changePersonRole(p: { personId: string; role: 'member' | 'manager' | 'next_level' | 'admin'; teamId?: string; replacementId?: string; reason?: string }): Promise<PersonRecord> {
+  const { data } = await apiClient.patch<WireIdentity>(`/people/${p.personId}/role`, {
+    role: p.role, team_id: p.teamId, replacement_id: p.replacementId, reason: p.reason,
+  });
+  return mapPerson(data);
+}
+
+/** Replace the teams a next-level manager leads. */
+export async function setPersonLeads(p: { personId: string; teamIds: string[]; reason?: string }): Promise<PersonRecord> {
+  const { data } = await apiClient.put<WireIdentity>(`/people/${p.personId}/leads`, { team_ids: p.teamIds, reason: p.reason });
+  return mapPerson(data);
+}
+
 /** One page of the access audit log, newest first (admins only). */
 export async function getAudit(p: { limit: number; offset: number }): Promise<Page<AuditEntry>> {
   const { data } = await apiClient.get<WirePage<WireAudit>>('/audit-log', { params: p });

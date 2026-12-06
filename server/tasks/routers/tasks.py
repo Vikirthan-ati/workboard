@@ -17,9 +17,12 @@ from sqlalchemy.orm import Session
 from database.config import get_db
 from models import Person
 from security.authentication import get_current_person
+from security.authorization import require_act
 from slack.services import announce, dm
 from tasks import schemas
 from tasks.services import commands, lookup, queries
+from identity.services.lookup import get_team
+from tasks.services.lookup import own_team
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -41,11 +44,13 @@ def create_task(
     Errors: 422 `invalid_assignee`, 422 `title_required`; 404 `person_not_found` for an unknown assignee id.
     """
     task_id = uuid.uuid4()
+    team = own_team(db, actor) if body.team_id is None else get_team(db, body.team_id)
+    require_act(actor, team)
     commands.create_task(
         db, actor, task_id, body.title, body.description, body.priority, body.due_at, body.assignee_id,
-        support_id=body.support_id, project=body.project, stage=body.stage, start_at=body.start_at,
+        support_id=body.support_id, project=body.project, stage=body.stage, start_at=body.start_at, team_id=team.id,
     )
-    background.add_task(announce.flush_team, actor.team_id)  # sends the assignee's DM card; the channel post only if queued
+    background.add_task(announce.flush_team, team.id)  # sends the assignee's DM card; the channel post only if queued
     return queries.get_task(db, actor, task_id)
 
 

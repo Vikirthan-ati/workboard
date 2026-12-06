@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { CaretDown, Hash, PencilSimple, Plus, SlackLogo, Trash } from '@phosphor-icons/react';
 import { Avatar } from '../../app/components/ui/avatar';
 import { Button } from '../../app/components/ui/button';
+import { Badge } from '../../app/components/ui/badge';
 import { Checkbox } from '../../app/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../app/components/ui/select';
 import type { PersonRecord, TeamRecord } from '../../app/types/types';
@@ -29,6 +30,7 @@ interface Props extends MemberActions {
   onDeleteTeam?: () => void;
   /** Change the team's standup channel: an admin on any team, a manager on their own. */
   onEditChannel?: () => void;
+  onRename?: () => void;
   /** The channel's name, when the caller has the channel list; otherwise the header falls back to the id. */
   channelName?: string;
   /** Start folded (a filter with no match in this team). */
@@ -39,7 +41,7 @@ interface Props extends MemberActions {
  * One team as a collapsible group: a header with the team, its manager and its actions, then one row per person.
  * Shared by the manager's own page (no role or admin controls) and the admin's Teams portal (all of them).
  */
-export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlack, onDeleteTeam, onEditChannel, channelName, defaultOpen = true, ...actions }: Props) {
+export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlack, onDeleteTeam, onEditChannel, onRename, channelName, defaultOpen = true, ...actions }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const bodyId = `team-${team.id}`;
   const filtered = members.length !== totalMembers;
@@ -59,6 +61,17 @@ export function TeamSection({ team, members, totalMembers, onAdd, onPullFromSlac
           <span className="text-sm tabular-nums text-ink-subtle">{filtered ? `${members.length} of ${totalMembers}` : totalMembers}</span>
           <span className="hidden truncate text-sm text-ink-subtle sm:inline">{team.manager ? `Manager: ${team.manager.displayName}` : 'No manager yet'}</span>
         </button>
+        {onRename && (
+          <button
+            type="button"
+            aria-label={`Rename ${team.name}`}
+            title="Rename team"
+            onClick={onRename}
+            className="-ml-2 cursor-pointer border-none bg-transparent p-1 text-ink-subtle transition-colors hover:text-ink focus-ring"
+          >
+            <PencilSimple size={14} aria-hidden />
+          </button>
+        )}
         {onEditChannel && (
           <button
             type="button"
@@ -109,7 +122,7 @@ function MemberRow({ person, onRemove, onMakeManager, onToggleAdmin }: { person:
     <li className="flex items-center gap-4 border-t border-line px-5 py-3 first:border-t-0">
       <Avatar size="md" name={person.displayName} />
       <div className="min-w-0 flex-1">
-        <span className="block truncate font-medium text-ink">{person.displayName}</span>
+        <span className="block truncate font-medium text-ink">{person.displayName} {!person.active && <Badge tone="neutral" className="ml-1">Inactive</Badge>}</span>
         <span className="block truncate text-sm text-ink-subtle">{person.email} · {person.slackUserId}</span>
       </div>
 

@@ -10,9 +10,12 @@ from models import Person, Task, Team
 from security import authorization
 
 
-def get_task(db: Session, task_id: uuid.UUID, *, lock: bool = False) -> Task:
-    """lock=True takes a row lock so two moves of one card cannot interleave."""
+def get_task(db: Session, task_id: uuid.UUID, *, lock: bool = False, include_deleted: bool = False) -> Task:
+    """lock=True takes a row lock so two moves of one card cannot interleave. A deleted task is a 404 unless
+    include_deleted is set (only restore asks for that)."""
     query = select(Task).where(Task.id == task_id)
+    if include_deleted:
+        query = query.execution_options(include_deleted=True)
     if lock:
         query = query.with_for_update()
     task = db.scalar(query)

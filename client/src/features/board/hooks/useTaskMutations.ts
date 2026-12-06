@@ -21,12 +21,12 @@ export function useCreateTask() {
 
 /** Checks the file and lists what it would add; saves nothing, so nothing to refresh. */
 export function usePreviewImport() {
-  return useMutation({ mutationFn: (file: File) => previewTasks(file) });
+  return useMutation({ mutationFn: (v: { file: File; teamId?: string }) => previewTasks(v.file, v.teamId) });
 }
 
 export function useImportTasks() {
   const refresh = useRefresh();
-  return useMutation({ mutationFn: (v: { file: File; rows?: number[] }) => uploadTasks(v.file, v.rows), onSuccess: refresh });
+  return useMutation({ mutationFn: (v: { file: File; rows?: number[]; teamId?: string }) => uploadTasks(v.file, v.rows, v.teamId), onSuccess: refresh });
 }
 
 export function useUpdateTask() {

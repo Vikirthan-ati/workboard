@@ -121,14 +121,14 @@ def test_manager_one_sees_a_realistic_board(directory, demo):
     assert sum(t["status"] == "review" for t in board["tasks"]) == 2  # the header's "needs review" count
 
 
-def test_the_admin_can_read_both_boards_but_not_act(directory, demo):
+def test_the_admin_can_read_and_act_on_both_boards(directory, demo):
     admin = as_user(directory, "admin@atimotors.com")
     team = demo.scalar(select(Team).where(Team.name == "Validation"))
 
     board = directory.call(admin, "GET", f"/board?team={team.id}").json()
 
-    assert board["read_only"] is True and len(board["tasks"]) == 5
-    assert all(not t["actions"]["can_edit"] for t in board["tasks"])
+    assert board["read_only"] is False and len(board["tasks"]) == 5
+    assert any(t["actions"]["can_edit"] for t in board["tasks"])  # a Done task stays locked, the rest can be edited
 
 
 # ---- safety ----

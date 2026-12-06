@@ -16,7 +16,7 @@ from core.exceptions import AppError
 from identity.services.lookup import get_team
 from models import ROLE_MANAGER, Person, Team, TaskSuggestion
 from security.authorization import require_view_team
-from standups.services.matching import person_matcher
+from standups.services.matching import person_matcher, team_submissions
 from standups.standup_db import reader
 from standups.states import KEEP_DAYS, week_start
 
@@ -32,15 +32,14 @@ class PersonSuggestions:
 class TeamPage:
     people: list[PersonSuggestions]
     # Why the standup posts could not be shown: "not_configured" (no STANDUP_DB_URL), "unreadable" (the database could
-    # not be opened) or "channel_empty" (it was read, and holds no posts at all for this team's channel in the window,
-    # which usually means the channel id is not the one the standup app uses). None when posts were found.
+    # not be opened) or "no_posts" (it was read, and no posts by team members were found in the window). None when posts were found.
     # The suggestions are shown either way.
     standup_problem: str | None = None
 
 
 def list_for_team(db: Session, actor: Person, team_id: uuid.UUID) -> TeamPage:
-    """One entry per person on the team, manager first. `standup` is that person's latest submission in the team's
-    channel from this week (an earlier week's standup is not shown), or None when they posted nothing this week (or the posts could not be read, see
+    """One entry per person on the team, manager first. `standup` is that person's latest submission from any channel
+    this week (an earlier week's standup is not shown), or None when they posted nothing this week (or the posts could not be read, see
     `standup_problem`). The standup blocks come straight from the standup database, so they do not depend on the
     language model: a failed or unset-up sync still leaves them."""
     team = get_team(db, team_id)
@@ -51,22 +50,32 @@ def list_for_team(db: Session, actor: Person, team_id: uuid.UUID) -> TeamPage:
     entries = {p.id: PersonSuggestions(p, None) for p in members}
     match = person_matcher(members)
 
-    submissions, problem = _recent_submissions(team.standup_channel_id)
+    submissions, problem = _recent_submissions(members)
     for sub in submissions:
         person = match(sub)
         if person is not None:
             entries[person.id].standup = sub  # oldest first, so the last one wins
 
-    # Pending, rejected and approved ones all show for KEEP_DAYS after they last changed; after that they are history.
+    # Keep cards for the current standup. Once a new post arrives, older cards for that person are hidden; a successful
+    # current-week sync also clears prior-week cards for people who did not post. Approved rows remain stored and linked
+    # to their board tasks; only the Suggestions page stops showing them.
     cutoff = datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)
+    current_week = week_start(date.today())
+    checked_this_week = bool(team.standup_synced_at and week_start(team.standup_synced_at.date()) == current_week)
     shown = db.scalars(
         select(TaskSuggestion)
         .where(TaskSuggestion.team_id == team.id, TaskSuggestion.state_at >= cutoff)
         .order_by(TaskSuggestion.created_at, TaskSuggestion.title)
     )
     for suggestion in shown:
-        if suggestion.person_id in entries:
-            entries[suggestion.person_id].suggestions.append(suggestion)
+        entry = entries.get(suggestion.person_id)
+        if entry is None:
+            continue
+        if entry.standup is not None and suggestion.standup_date < entry.standup.standup_date:
+            continue
+        if entry.standup is None and checked_this_week and suggestion.standup_date < current_week:
+            continue
+        entry.suggestions.append(suggestion)
     return TeamPage(list(entries.values()), problem)
 
 
@@ -83,15 +92,12 @@ def last_synced(db: Session, team_id: uuid.UUID) -> datetime | None:
     return db.scalar(select(Team.standup_synced_at).where(Team.id == team_id))
 
 
-def _recent_submissions(channel_id: str | None) -> tuple[list[reader.Submission], str | None]:
+def _recent_submissions(members: list[Person]) -> tuple[list[reader.Submission], str | None]:
     """The recent posts and why they could not be read (None when they could). Never raises: a standup database that
     is missing, locked or unset must not take the whole page down."""
-    if not channel_id:
-        return [], None
     try:
-        submissions = reader.list_submissions(channel_id, week_start(date.today()))  # this week's standups only
-        # Nothing at all in this channel: usually the team's channel is not the one the standup app uses.
-        return submissions, (None if submissions else "channel_empty")
+        submissions = team_submissions(members, week_start(date.today()))  # this week's standups only
+        return submissions, (None if submissions else "no_posts")
     except AppError as err:
         if err.code == "standups_not_configured":
             return [], "not_configured"

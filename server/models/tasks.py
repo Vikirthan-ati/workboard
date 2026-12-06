@@ -5,6 +5,7 @@ from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integ
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database.config import Base
+from models.soft_delete import SoftDelete, deleted_in_step
 
 STATUSES = ("todo", "in_progress", "blocked", "review", "done")
 PRIORITIES = ("low", "medium", "high")
@@ -16,7 +17,7 @@ def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} in ({', '.join(repr(v) for v in values)})"
 
 
-class Task(Base):
+class Task(SoftDelete, Base):
     __tablename__ = "tasks"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
@@ -48,6 +49,7 @@ class Task(Base):
         CheckConstraint(_in("status", STATUSES), name="ck_tasks_status"),
         CheckConstraint(_in("priority", PRIORITIES), name="ck_tasks_priority"),
         Index("ix_tasks_team_id", "team_id"),
+        deleted_in_step("tasks"),
     )
 
 

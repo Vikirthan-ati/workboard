@@ -93,7 +93,7 @@ export function ReportDialog({ open, query, canAllTeams = false, onClose }: Prop
   return (
     <>
       <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-        <DialogContent className="max-w-[1100px]">
+        <DialogContent className="h-[78vh] max-h-[78vh] w-[92vw] max-w-[1100px]">
           <DialogHeader>
             <div>
               <DialogTitle>{reportName}</DialogTitle>
@@ -153,7 +153,7 @@ export function ReportDialog({ open, query, canAllTeams = false, onClose }: Prop
             <p className="text-sm text-ink-subtle">
               {isAll
                 ? (everyTeam ? 'Every task ever assigned, in every team.' : 'Every task ever assigned to these people.')
-                : 'Open work (To Do to Overdue) is the current state. Assigned means created in the period, Done means closed in it, so Completion can pass 100%.'}
+                : 'Open work (To Do to Overdue) is the current state. Assigned counts tasks created in the period; Done counts tasks closed in it. Completion is capped at 100%.'}
             </p>
           </DialogBody>
           <DialogFooter>

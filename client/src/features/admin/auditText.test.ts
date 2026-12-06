@@ -53,7 +53,7 @@ describe('describeAudit', () => {
   it('copes with a reassignment whose details are missing', () => {
     expect(describeAudit(entry('task.reassign', { details: null }))).toBe('Reassigned “a task” from nobody to Ravi');
   });
-  it('shows an action it does not know as it is', () => expect(describeAudit(entry('team.rename'))).toBe('team.rename'));
+  it('describes a team rename', () => expect(describeAudit(entry('team.rename', { details: { old_name: 'Alpha', new_name: 'NPI' } }))).toBe('Renamed Alpha to NPI'));
 });
 
 describe('pageRange', () => {

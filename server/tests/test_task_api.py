@@ -56,15 +56,29 @@ def test_the_board_lists_the_teams_cards_with_people_and_counts(directory, npi):
     assert result["stats"] == {"todo": 2, "in_progress": 0, "blocked": 0, "overdue": 0, "done": 0}
 
 
-def test_an_admin_reads_any_board_and_may_only_comment(directory, admin, npi):
+def test_an_admin_reads_any_board_and_acts_on_it(directory, admin, npi):
     task = create(directory, npi)
 
     result = board(directory, admin, f"?team={npi['team']['id']}")
 
-    assert result["read_only"] is True
+    assert result["read_only"] is False
     [card] = result["tasks"]
-    assert card["actions"] == {"can_edit": False, "can_delete": False, "can_change_assignee": False, "can_comment": True, "transitions": []}  # commenting is the one thing an admin may do
+    assert card["actions"]["can_edit"] and card["actions"]["can_delete"] and card["actions"]["can_comment"]
+    assert card["actions"]["transitions"]
     assert directory.call(admin, "GET", f"/tasks/{task['id']}").status_code == 200
+
+
+def test_a_lead_can_read_and_act_on_a_led_team_board(directory, admin, db, npi):
+    task = create(directory, npi)
+    lead = directory.person("Nel", role="next_level")
+    res = directory.call(admin, "PUT", f"/people/{lead.id}/leads", json={"team_ids": [npi["team"]["id"]]})
+    assert res.status_code == 200
+
+    result = board(directory, lead, f"?team={npi['team']['id']}")
+
+    assert result["read_only"] is False
+    assert result["tasks"][0]["id"] == task["id"]
+    assert result["tasks"][0]["actions"]["can_edit"] is True
 
 
 def test_an_admin_with_no_team_must_choose_one_and_a_manager_cannot_peek(directory, admin, npi):

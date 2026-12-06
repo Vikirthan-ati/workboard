@@ -16,7 +16,7 @@ from core.config import settings
 from tests.conftest import BASE_URL
 
 SCRATCH = "workboard_migration_test"
-TABLES = {"people", "teams", "access_audit_log", "tasks", "task_activity", "login_codes", "task_suggestions", "standup_reads", "slack_outbox", "slack_dms", "slack_dm_messages"}
+TABLES = {"people", "teams", "access_audit_log", "tasks", "task_activity", "login_codes", "task_suggestions", "standup_reads", "slack_outbox", "slack_dms", "slack_dm_messages", "team_leads"}
 SERVER_DIR = Path(__file__).resolve().parents[1]
 
 
@@ -83,6 +83,53 @@ def test_upgrade_downgrade_upgrade_ends_where_it_started(scratch):
     assert tables(scratch) == TABLES | {"alembic_version"}
     with scratch.connect() as conn:
         assert conn.scalar(text("SELECT count(*) FROM pg_indexes WHERE indexname = 'uq_people_one_manager_per_team'")) == 1
+
+
+def test_0014_keeps_old_rows_and_downgrade_turns_next_level_people_into_members(scratch):
+    config = alembic_config()
+    command.upgrade(config, "0013")
+    with scratch.begin() as conn:
+        conn.execute(text("INSERT INTO people (slack_user_id, email, name, role) VALUES ('S1', 's1@atimotors.com', 'One', 'manager')"))
+        conn.execute(text("INSERT INTO teams (name, manager_id) SELECT 'NPI', id FROM people WHERE slack_user_id = 'S1'"))
+        conn.execute(text("INSERT INTO tasks (team_id, title) SELECT id, 'Old task' FROM teams"))
+
+    command.upgrade(config, "0014")
+    with scratch.begin() as conn:
+        # Old rows survive, not deleted; the new role and a lead row work.
+        assert conn.execute(text("SELECT is_deleted FROM teams WHERE name = 'NPI'")).scalar() is False
+        assert conn.execute(text("SELECT is_deleted FROM tasks WHERE title = 'Old task'")).scalar() is False
+        conn.execute(text("INSERT INTO people (slack_user_id, email, name, role) VALUES ('S2', 's2@atimotors.com', 'Two', 'next_level')"))
+        conn.execute(text("INSERT INTO team_leads (person_id, team_id) SELECT p.id, t.id FROM people p, teams t WHERE p.slack_user_id = 'S2'"))
+
+    command.downgrade(config, "0013")
+    with scratch.connect() as conn:
+        assert conn.execute(text("SELECT role FROM people WHERE slack_user_id = 'S2'")).scalar() == "member"
+        assert conn.execute(text("SELECT count(*) FROM tasks")).scalar() == 1
+    assert "team_leads" not in tables(scratch)
+
+
+def test_0015_fills_team_slugs_for_existing_rows(scratch):
+    config = alembic_config()
+    command.upgrade(config, "0014")
+    with scratch.begin() as conn:
+        conn.execute(text("INSERT INTO teams (name) VALUES ('NPI Team!')"))
+
+    command.upgrade(config, "0015")
+    with scratch.connect() as conn:
+        assert conn.execute(text("SELECT slug FROM teams WHERE name = 'NPI Team!' ")).scalar() == "npi-team"
+
+
+def test_0015_stops_and_names_existing_live_slug_collisions(scratch):
+    config = alembic_config()
+    command.upgrade(config, "0014")
+    with scratch.begin() as conn:
+        conn.execute(text("INSERT INTO teams (name) VALUES ('A B'), ('A-B')"))
+
+    with pytest.raises(RuntimeError) as error:
+        command.upgrade(config, "0015")
+
+    assert "Live teams share a slug" in str(error.value)
+    assert "A B" in str(error.value) and "A-B" in str(error.value)
 
 
 def test_upgrading_twice_is_a_harmless_no_op(scratch):

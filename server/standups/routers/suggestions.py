@@ -5,13 +5,16 @@ needs) live in `standups/services` and `security/authorization.py`. Every endpoi
 otherwise); errors come back as {"detail": {"code", "message"}}, listed in `standups/README.md`.
 """
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.orm import Session
 
 from database.config import get_db
+from identity.services import teams as team_queries
 from identity.services.lookup import get_team
 from models import Person, TaskSuggestion
+from security.authorization import require_view_team
 from standups import schemas
 from standups.services import queries, suggestions as commands, sync
 from standups.standup_db.reader import Submission
@@ -47,10 +50,8 @@ def _page(
     actor: Person,
     team_id: uuid.UUID,
 ) -> schemas.SuggestionsPageResponse:
-    team = get_team(db, team_id)
     page = queries.list_for_team(db, actor, team_id)
     return schemas.SuggestionsPageResponse(
-        standup_channel_id=team.standup_channel_id,
         last_synced_at=queries.last_synced(db, team_id),
         standup_problem=page.standup_problem,
         people=[
@@ -61,6 +62,40 @@ def _page(
             )
             for e in page.people
         ],
+    )
+
+
+def _team_page(db: Session, actor: Person, team_id: uuid.UUID) -> schemas.TeamSuggestionsPageResponse:
+    team = get_team(db, team_id)
+    page = _page(db, actor, team_id)
+    return schemas.TeamSuggestionsPageResponse(
+        team_id=team.id,
+        team_name=team.name,
+        last_synced_at=page.last_synced_at,
+        standup_problem=page.standup_problem,
+        people=page.people,
+    )
+
+
+@router.get("/suggestions", response_model=schemas.MultiTeamSuggestionsResponse)
+def list_suggestions_for_teams(
+    team: uuid.UUID | Literal["all"] = Query(default="all"),
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Read the Suggestions page for one team or all teams the caller manages or leads.
+
+    Who: the team's manager, a next-level manager who leads it, or an admin. `team=all` includes only those teams;
+    a specific team outside that set is 403 `forbidden`. The existing `/teams/{team_id}/suggestions` route remains available.
+    """
+    if team == "all":
+        team_ids = [managed.id for managed, _ in team_queries.list_teams(db, actor)]
+    else:
+        selected = get_team(db, team)
+        require_view_team(actor, selected)
+        team_ids = [selected.id]
+    return schemas.MultiTeamSuggestionsResponse(
+        teams=[_team_page(db, actor, team_id) for team_id in team_ids]
     )
 
 
@@ -84,11 +119,10 @@ def sync_standups(
     db: Session = Depends(get_db),
     actor: Person = Depends(get_current_person),
 ):
-    """Read the team's standup channel (this week's standups only: those dated on or after this week's Monday), record
+    """Read the team's people across standup channels (this week's standups only: those dated on or after this week's Monday), record
     the look as "Last sync" and return the page with each person's latest standup. No model call, so it is quick.
 
-    Who: the team's own manager, or any admin (403 `forbidden`). Errors: 409 `standup_channel_not_set`;
-    501 `standups_not_configured`.
+    Who: a manager, lead or admin of the team (403 `forbidden`). Errors: 501 `standups_not_configured`.
     """
     rate_limit.check(("sync-read", actor.id), rate_limit.SLACK_READ_PER_MINUTE, 60)
     sync.sync_team(db, actor, team_id)
@@ -103,15 +137,14 @@ def suggest_tasks(
     actor: Person = Depends(get_current_person),
 ):
     """Propose tasks from the team's people's posts (this week's standups only) and return the
-    page. Posts already read and unchanged are skipped. Runs the language model, so it can take a while.
+    page. A manual request can be repeated for unchanged posts; duplicate suggestions are still filtered. Runs the language model, so it can take a while.
 
     `person_id` (optional) suggests for only that person, so a manager can go one person at a time.
 
     shortcut: runs inside the request, and two syncs at once can race on the same post, when one fails on the unique
     rule and the other's work stands; move to a background job if syncs get slow or are triggered automatically.
 
-    Who: the team's own manager, or any admin (403 `forbidden`); an admin's sync only stores suggestions for the manager to
-    review, and everything after it (edit, reject, restore, add) stays with the manager. Errors: 404 `person_not_on_team`; 409 `standup_channel_not_set`;
+    Who: a manager, lead or admin of the team (403 `forbidden`). Errors: 404 `person_not_on_team`;
     501 `standups_not_configured` or `llm_not_configured`; 502 `llm_failed` (nothing from the failed post is kept,
     earlier ones are).
     """

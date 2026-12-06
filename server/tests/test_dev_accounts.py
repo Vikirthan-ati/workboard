@@ -9,8 +9,9 @@ def accounts(directory):
     return {a["name"]: a for a in res.json()}
 
 
-def test_it_lists_admins_and_managers_who_can_sign_in_without_signing_in_first(directory, admin):
+def test_it_lists_admins_managers_and_next_level_managers_who_can_sign_in(directory, admin):
     asha, ravi = directory.person("Asha"), directory.person("Ravi")
+    next_level = directory.person("Nel", role="next_level")
     make_team(directory, admin, "NPI", asha)
     directory.person("Loner")  # on no team: not offered at all
 
@@ -18,6 +19,7 @@ def test_it_lists_admins_and_managers_who_can_sign_in_without_signing_in_first(d
 
     assert listed["Admin"] == {"email": "admin@atimotors.com", "name": "Admin", "can_sign_in": True}
     assert listed["Asha"]["can_sign_in"] is True
+    assert listed["Nel"]["can_sign_in"] is True
     assert "Loner" not in listed and "Ravi" not in listed
 
 

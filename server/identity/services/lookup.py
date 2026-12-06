@@ -8,9 +8,12 @@ from core.exceptions import AppError
 from models import Person, Team
 
 
-def get_team(db: Session, team_id: uuid.UUID, *, lock: bool = False) -> Team:
-    """lock=True takes a row lock (FOR UPDATE) so two admins editing one team cannot interleave."""
+def get_team(db: Session, team_id: uuid.UUID, *, lock: bool = False, include_deleted: bool = False) -> Team:
+    """lock=True takes a row lock (FOR UPDATE) so two admins editing one team cannot interleave. A deleted team is a 404
+    unless include_deleted is set (only restore asks for that)."""
     query = select(Team).where(Team.id == team_id)
+    if include_deleted:
+        query = query.execution_options(include_deleted=True)
     if lock:
         # `of=Team`: Postgres refuses to lock the nullable side of the joined manager row.
         query = query.with_for_update(of=Team)
