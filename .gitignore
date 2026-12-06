@@ -30,3 +30,5 @@ scripts/walkthrough*.py
 walkthrough.json
 docs/mockups/
 docs/ERD.html
+mockups/
+plan/
