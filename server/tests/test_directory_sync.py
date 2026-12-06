@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from core.config import settings
 from core.exceptions import AppError
 from identity.services import directory_sync
-from models import AccessAuditLog, Person
+from models import AccessAuditLog, Person, TeamLead
 from slack import client
 from tests.conftest import make_team
 
@@ -121,6 +121,24 @@ def test_someone_who_comes_back_in_slack_is_active_again_and_counted(directory, 
     db.refresh(ravi)
     assert ravi.active is True
     assert audit(db, "directory.sync")[-1].details["reactivated"] == 1
+
+
+def test_slack_sync_restores_a_soft_deleted_person_and_their_team_leads(directory, db):
+    admin = directory.person("Admin", admin=True)
+    manager = directory.person("Manager")
+    team = make_team(directory, admin, "NPI", manager)
+    lead = directory.person("Lead", role="next_level")
+    directory.call(admin, "PUT", f"/people/{lead.id}/leads", json={"team_ids": [team["id"]], "reason": "coverage"})
+    removed = directory.call(admin, "DELETE", f"/people/{lead.id}", params={"reason": "role ended"})
+    assert removed.status_code == 204
+    db.expire_all()
+
+    directory_sync.sync_directory(db, [member(lead.slack_user_id, lead.email, "Lead")])
+
+    db.refresh(lead)
+    assert lead.active is True and lead.is_deleted is False and lead.deleted_at is None
+    assert audit(db, "directory.sync")[-1].details["reactivated"] == 1
+    assert str(db.scalars(select(TeamLead).where(TeamLead.person_id == lead.id)).all()[0].team_id) == team["id"]
 
 
 def test_a_deactivated_person_is_not_offered_in_the_picker_and_cannot_sign_in(directory, admin, db):

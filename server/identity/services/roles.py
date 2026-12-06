@@ -41,6 +41,8 @@ def change_role(
         team_in_play = get_team(db, person.team_id, lock=True)
         replacement = _pick_replacement(db, team_in_play, person, replacement_id)
         _step_down_manager(db, team_in_play, person, to, replacement)
+        if to == ROLE_NEXT_LEVEL:
+            _start_leading(db, actor, person, team_in_play, reason_text)
     elif to == ROLE_MANAGER:
         team_in_play = get_team(db, person.team_id, lock=True) if now == ROLE_MEMBER else _take_a_team(db, team_id)
         _become_manager(db, team_in_play, person)
@@ -51,7 +53,9 @@ def change_role(
         person.role, person.is_admin = ROLE_MEMBER, True
     elif to == ROLE_NEXT_LEVEL:  # from admin
         _require_another_admin(admins, person)
+        team_in_play = _take_a_team(db, team_id)
         person.role, person.is_admin = ROLE_NEXT_LEVEL, False
+        _start_leading(db, actor, person, team_in_play, reason_text)
 
     if now == ROLE_NEXT_LEVEL:
         _end_leads(db, actor, person)
@@ -111,6 +115,21 @@ def _step_down_manager(db: Session, team: Team, person: Person, to: str, replace
     replacement.role = ROLE_MANAGER
     db.flush()
     team.manager_id = replacement.id
+
+
+def _start_leading(db: Session, actor: Person, person: Person, team: Team, reason: str | None) -> None:
+    """A manager promoted to next-level starts by leading the team they just managed."""
+    lead = db.scalar(
+        select(TeamLead).where(TeamLead.person_id == person.id, TeamLead.team_id == team.id)
+        .execution_options(include_deleted=True).with_for_update()
+    )
+    if lead is None:
+        db.add(TeamLead(person_id=person.id, team_id=team.id))
+    elif lead.is_deleted:
+        lead.is_deleted, lead.deleted_at = False, None
+    else:
+        return
+    audit.record(db, actor, states.TEAM_LEAD_ADD, team_id=team.id, person_id=person.id, reason=reason)
 
 
 def _end_leads(db: Session, actor: Person, person: Person) -> None:

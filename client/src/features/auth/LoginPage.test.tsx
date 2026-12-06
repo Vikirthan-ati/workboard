@@ -18,11 +18,12 @@ const at = (search = '') =>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/" element={<p>home page</p>} />
+        <Route path="/tasks/:taskId" element={<p>task link</p>} />
       </Routes>
     </MemoryRouter>,
   );
 
-beforeEach(() => { h.session = null; h.exchange.mockReset(); h.dev.mockReset(); });
+beforeEach(() => { h.session = null; h.exchange.mockReset(); h.dev.mockReset(); sessionStorage.clear(); localStorage.clear(); });
 afterEach(() => vi.unstubAllEnvs());
 
 describe('LoginPage', () => {
@@ -52,6 +53,18 @@ describe('LoginPage', () => {
     at('?code=abc');
     expect(h.exchange).toHaveBeenCalledTimes(1);
     expect(h.exchange).toHaveBeenCalledWith('abc', expect.anything());
+    expect(await screen.findByText('home page')).toBeInTheDocument();
+  });
+
+  it('returns to a local next path after sign-in', async () => {
+    h.exchange.mockImplementation((_c, o) => o.onSuccess());
+    at('?code=abc&next=%2Ftasks%2F42%3Ftab%3Dcomments');
+    expect(await screen.findByText('task link')).toBeInTheDocument();
+  });
+
+  it('does not follow an external next path after sign-in', async () => {
+    h.exchange.mockImplementation((_c, o) => o.onSuccess());
+    at('?code=abc&next=%2F%2Fevil.example');
     expect(await screen.findByText('home page')).toBeInTheDocument();
   });
 

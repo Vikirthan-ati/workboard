@@ -73,25 +73,30 @@ def test_setting_the_list_replaces_it_adds_and_ends_and_audits_each_change(world
     assert len(entries) == 4 and all(e.person_id == world["nel"].id and e.actor_id == world["admin"].id for e in entries)
 
 
-def test_an_empty_list_ends_every_lead(world, db):
+def test_an_empty_list_cannot_leave_a_next_level_manager_without_a_team(world, db):
     put_leads(world, world["admin"], world["nel"], ["NPI", "QA"])
 
-    assert put_leads(world, world["admin"], world["nel"], []).json()["lead_team_ids"] == []
+    response = put_leads(world, world["admin"], world["nel"], [])
 
-    assert leads_of(db, world["nel"]) == set() and not can_see(world, "NPI")
+    assert (response.status_code, code(response)) == (422, "lead_required")
+    assert leads_of(db, world["nel"]) == {world["teams"]["NPI"]["id"], world["teams"]["QA"]["id"]}
 
 
 def test_leading_a_team_again_clears_the_flag_on_the_same_row(world, db):
     put_leads(world, world["admin"], world["nel"], ["NPI"])
-    put_leads(world, world["admin"], world["nel"], [])
-    flagged = db.scalar(select(TeamLead).where(TeamLead.person_id == world["nel"].id).execution_options(include_deleted=True))
+    put_leads(world, world["admin"], world["nel"], ["QA"])
+    flagged = db.scalar(select(TeamLead).where(
+        TeamLead.person_id == world["nel"].id, TeamLead.team_id == world["teams"]["NPI"]["id"]
+    ).execution_options(include_deleted=True))
     assert flagged.is_deleted and flagged.deleted_at is not None
 
-    put_leads(world, world["admin"], world["nel"], ["NPI"])
+    put_leads(world, world["admin"], world["nel"], ["NPI", "QA"])
 
     db.expire_all()
-    rows = db.scalars(select(TeamLead).where(TeamLead.person_id == world["nel"].id)).all()
-    assert len(rows) == 1 and rows[0].is_deleted is False and rows[0].deleted_at is None
+    restored = db.scalar(select(TeamLead).where(
+        TeamLead.person_id == world["nel"].id, TeamLead.team_id == world["teams"]["NPI"]["id"]
+    ))
+    assert restored.is_deleted is False and restored.deleted_at is None
 
 
 def test_a_repeated_team_in_the_list_counts_once(world, db):

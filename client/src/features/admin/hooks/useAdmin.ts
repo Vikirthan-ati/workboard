@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQueries, useQuery } from '@tanstack/r
 import { ADMINS_KEY, DIRECTORY_KEY, getAdminCandidatesKey, getAuditKey, getChannelNameKey, getTeamMembersKey, STANDUP_CHANNELS_KEY, TEAMS_KEY } from '../../../app/constants/queryKeys';
 import type { TeamRecord } from '../../../app/types/types';
 import {
-  changeManager, changePersonRole, createTeam, deleteTeam, getAdmins, getAudit, getChannelName, getPeople, getStandupChannels, getTeamMembers, getTeams, renameTeam, searchPeople, setAdmin, setPersonLeads,
+  changeManager, changePersonRole, createTeam, deleteTeam, getAdmins, getAudit, getChannelName, getPeople, getStandupChannels, getTeamMembers, getTeams, renameTeam, removeNextLevelManager, searchPeople, setAdmin, setPersonLeads,
   setStandupChannel, syncPeople,
 } from '../../../services/api';
 import { useRefreshTeams } from '../../team/hooks';
@@ -23,6 +23,10 @@ export function useChangePersonRole() {
 
 export function useSetPersonLeads() {
   return useMutation({ mutationFn: setPersonLeads, onSuccess: useRefreshTeams() });
+}
+
+export function useRemoveNextLevelManager() {
+  return useMutation({ mutationFn: removeNextLevelManager, onSuccess: useRefreshTeams() });
 }
 
 /** The people of every team at once (a handful of teams, tens of people each), for the admin's grouped list. */
