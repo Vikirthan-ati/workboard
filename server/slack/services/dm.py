@@ -121,9 +121,10 @@ def _send(db: Session, row: SlackDm, token: str) -> None:
     row.dm_channel, row.message_ts, row.status, row.last_error = channel, ts, "sent", None
     row.sent_at = datetime.now(timezone.utc)
     db.commit()
-    _post_update_prompt(db, row, task, token)
     if row.reassigned_by is not None:
         _post_handover(db, row, task, token)
+    else:
+        _post_update_prompt(db, row, task, token)
 
 
 def _post_update_prompt(db: Session, row: SlackDm, task: Task, token: str) -> None:
