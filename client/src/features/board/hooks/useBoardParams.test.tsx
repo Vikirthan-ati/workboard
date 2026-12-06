@@ -15,17 +15,23 @@ describe('useBoardParams', () => {
     expect(result.current.taskId).toBeNull();
   });
 
-  it('brings the view back after a refresh or a trip to another page', () => {
+  it('brings filters back after a refresh or a trip to another page', () => {
     const first = renderHook(() => useBoardParams(), { wrapper: at('/') });
     act(() => {
       first.result.current.setAttention(true);
       first.result.current.setPerson('p1');
-      first.result.current.openTask('t1');
     });
     first.unmount();
     const again = renderHook(() => useBoardParams(), { wrapper: at('/') });
     expect(again.result.current.query).toMatchObject({ attention: true, personId: 'p1' });
-    expect(again.result.current.taskId).toBe('t1');
+    expect(again.result.current.taskId).toBeNull();
+  });
+
+  it('takes an open task from the route, not session storage', () => {
+    sessionStorage.setItem('wb_board:own', '{"taskId":"old-task"}');
+    const { result } = renderHook(() => useBoardParams(null, 'route-task'), { wrapper: at('/manager/npi/route-task') });
+    expect(result.current.taskId).toBe('route-task');
+    expect(JSON.parse(sessionStorage.getItem('wb_board:own') ?? '{}')).not.toHaveProperty('taskId');
   });
 
   it('keeps the search with the view, and clearing it empties the query', () => {

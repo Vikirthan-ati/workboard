@@ -29,5 +29,5 @@ export function useBoard(query: BoardQuery, sizes: ColumnSizes) {
 /** The open task and its timeline and comments: refetched every ten seconds while it is open, so a comment or a status
  *  change made in Slack appears without reloading. */
 export function useTask(id: string | null) {
-  return useQuery({ queryKey: getTaskKey(id ?? ''), queryFn: () => getTask(id!), enabled: !!id, refetchInterval: BOARD_FRESH_MS });
+  return useQuery({ queryKey: getTaskKey(id ?? ''), queryFn: () => getTask(id!), enabled: !!id, staleTime: BOARD_FRESH_MS, refetchInterval: BOARD_FRESH_MS });
 }
