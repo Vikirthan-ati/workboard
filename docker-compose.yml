@@ -82,6 +82,7 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-workboard}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-workboard}
       ALLOWED_EMAIL_DOMAIN: ${ALLOWED_EMAIL_DOMAIN:-atimotors.com}
       DEV_AUTH: "false"
+      WORKBOARD_URL: ${WORKBOARD_URL:?WORKBOARD_URL is not set. Set it in .env to the public Work Board URL.}
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
       SLACK_APP_TOKEN: ${SLACK_APP_TOKEN:-}
     cap_drop: [ALL]
@@ -104,6 +105,7 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-workboard}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-workboard}
       ALLOWED_EMAIL_DOMAIN: ${ALLOWED_EMAIL_DOMAIN:-atimotors.com}
       DEV_AUTH: "false"
+      WORKBOARD_URL: ${WORKBOARD_URL:?WORKBOARD_URL is not set. Set it in .env to the public Work Board URL.}
       STANDUP_DB_URL: ${STANDUP_DB_URL:-}
       STANDUP_SYNC_SCHEDULE: ${STANDUP_SYNC_SCHEDULE:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-}
@@ -132,6 +134,7 @@ services:
       ALLOWED_EMAIL_DOMAIN: ${ALLOWED_EMAIL_DOMAIN:-atimotors.com}
       BOOTSTRAP_ADMIN_EMAILS: ${BOOTSTRAP_ADMIN_EMAILS:-}
       DEV_AUTH: "false"
+      WORKBOARD_URL: ${WORKBOARD_URL:?WORKBOARD_URL is not set. Set it in .env to the public Work Board URL.}
       DIRECTORY_SYNC_SCHEDULE: ${DIRECTORY_SYNC_SCHEDULE:-}
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
     cap_drop: [ALL]
