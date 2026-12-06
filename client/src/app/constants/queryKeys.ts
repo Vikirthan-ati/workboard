@@ -25,3 +25,6 @@ export const ADMINS_KEY = ['admins'] as const;
 export const getAdminCandidatesKey = (q: string) => [...ADMINS_KEY, 'candidates', q] as const;
 export const AUDIT_KEY = ['audit'] as const;
 export const getAuditKey = (offset: number, limit: number) => [...AUDIT_KEY, offset, limit] as const;
+export const NOTIFICATIONS_KEY = ['notifications'] as const;
+export const UNREAD_NOTIFICATIONS_KEY = [...NOTIFICATIONS_KEY, 'unread'] as const;
+export const UNREAD_NOTIFICATION_COUNT_KEY = [...NOTIFICATIONS_KEY, 'unread-count'] as const;

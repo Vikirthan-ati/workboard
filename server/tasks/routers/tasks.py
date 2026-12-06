@@ -10,21 +10,97 @@ Every endpoint needs a signed-in person (401 otherwise). Only the manager of the
 back as {"detail": {"code", "message"}}; the codes are listed in `tasks/README.md`.
 """
 import uuid
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Response, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from core.config import get_settings
+from core.exceptions import AppError
 from database.config import get_db
-from models import Person
+from identity.services.lookup import get_team
+from models import Person, TaskActivity, TaskActivityAttachment
+from notifications.services import commands as notification_commands
 from security.authentication import get_current_person
-from security.authorization import require_act
-from slack.services import announce, dm
+from security.authorization import require_act, require_view_team
+from slack import client as slack_client
+from slack.services import announce, dm, home, notification_dm
 from tasks import schemas
 from tasks.services import commands, lookup, queries
-from identity.services.lookup import get_team
 from tasks.services.lookup import own_team
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+@router.get("/{task_id}/activities/{activity_id}/attachments/{attachment_id}/content")
+def activity_attachment_content(
+    task_id: uuid.UUID,
+    activity_id: uuid.UUID,
+    attachment_id: uuid.UUID,
+    download: bool = False,
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Stream a Slack-hosted image after checking task access. The bytes are never written to Workboard storage."""
+    _, team = lookup.get_task_and_team(db, task_id)
+    require_view_team(actor, team)
+    attachment = db.scalar(
+        select(TaskActivityAttachment)
+        .join(TaskActivity, TaskActivity.id == TaskActivityAttachment.activity_id)
+        .where(
+            TaskActivityAttachment.id == attachment_id,
+            TaskActivityAttachment.activity_id == activity_id,
+            TaskActivity.task_id == task_id,
+        )
+    )
+    if attachment is None or (not download and not attachment.mimetype.startswith(("image/", "video/", "audio/"))):
+        raise AppError("attachment_not_found", "That attachment is no longer available.", 404)
+    settings = get_settings()
+    if not settings.slack_configured:
+        raise AppError("attachment_unavailable", "Slack is not available right now.", 503)
+    try:
+        file = slack_client.file_info(settings.slack_bot_token, attachment.slack_file_id)
+        if file.get("file_access") == "check_file_info" or file.get("mode") == "external" or file.get("is_external"):
+            raise AppError("attachment_unavailable", "This file can only be opened in Slack.", 404)
+        limit = 50 * 1024 * 1024 if download or attachment.mimetype.startswith("video/") else 8 * 1024 * 1024
+        if file.get("size", 0) > limit:
+            raise AppError("attachment_too_large", "This media file is too large to preview.", 413)
+        content, media_type = slack_client.download_image(settings.slack_bot_token, file.get("url_private") or "", limit)
+        preview_types = {
+            "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif",
+            "video/mp4", "video/webm", "video/quicktime", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav",
+        }
+        if not download and media_type not in preview_types:
+            raise AppError("attachment_unavailable", "This media format cannot be previewed.", 415)
+    except slack_client.SlackError as err:
+        raise AppError("attachment_unavailable", "This image could not be loaded from Slack.", 502) from err
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    if download:
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(attachment.name, safe='')}"
+        media_type = "application/octet-stream"
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers=headers,
+    )
+
+
+@router.post("/{task_id}/comments-seen", status_code=status.HTTP_204_NO_CONTENT)
+def comments_seen(
+    background: BackgroundTasks,
+    task_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    actor: Person = Depends(get_current_person),
+):
+    """Mark this caller's unread task updates read after its Comments tab is opened."""
+    _, team = lookup.get_task_and_team(db, task_id)
+    require_view_team(actor, team)
+    notification_commands.mark_task_comments_seen(db, actor, task_id)
+    background.add_task(notification_dm.refresh_read_task_notifications, actor.id, task_id)
+    if actor.slack_user_id:
+        background.add_task(home.publish, actor.slack_user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("", response_model=schemas.TaskResponse, status_code=status.HTTP_201_CREATED)
@@ -137,9 +213,11 @@ def move_task(
     `completed_on` (only with `to: done`) is the day the work really finished: from the due date (when it has passed) up to today.
     Errors: 409 `invalid_transition`, 422 `reason_required`, 422 `completed_on_invalid`, 422 `completed_on_not_done`, 404 `task_not_found`.
     """
+    team_id = lookup.get_task(db, task_id).team_id
     commands.move_task(db, actor, task_id, body.to, body.note, body.completed_on)
     background.add_task(dm.refresh_card, task_id)
     background.add_task(dm.post_move, task_id, actor.id, body.to, body.note)  # the reason, in the assignee's DM thread
+    background.add_task(notification_dm.send_pending, team_id)
     return queries.get_task(db, actor, task_id)
 
 

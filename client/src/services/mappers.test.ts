@@ -1,8 +1,8 @@
 /* Contract test: JSON shaped exactly like the server's responses (server/tasks/schemas.py) goes through the mappers.
    The payloads are synthetic. If the server's shape changes, this is where the client finds out. */
 import { describe, expect, it } from 'vitest';
-import type { WireActivity, WireBoardTeam, WireIdentity, WireTask } from './backendTypes';
-import { mapActivity, mapBoardTeam, mapChannelMembers, mapPerson, mapRealMe, mapStandupChannel, mapSuggestionsPage, mapTask, mapTeam, runsTeam } from './mappers';
+import type { WireActivity, WireBoardTeam, WireIdentity, WireTaskUpdateNotification, WireTask } from './backendTypes';
+import { mapActivity, mapBoardTeam, mapChannelMembers, mapPerson, mapRealMe, mapTaskUpdateNotification, mapStandupChannel, mapSuggestionsPage, mapTask, mapTeam, runsTeam } from './mappers';
 
 const ravi = { id: 'p-ravi', name: 'Ravi', email: 'ravi@atimotors.com', active: true };
 const asha = { id: 'p-asha', name: 'Asha', email: 'asha@atimotors.com', active: true };
@@ -11,7 +11,7 @@ const serverTask = (over: Partial<WireTask> = {}): WireTask => ({
   id: 't1', number: 7, team_id: 'team1', title: 'Wire harness', description: '', status: 'blocked', priority: 'high', due_at: '2026-10-30',
   creator: asha, assignee: ravi, support: null, project: null, returned_count: 0,
   created_at: '2026-10-17T08:00:00Z', updated_at: '2026-10-17T09:00:00Z', closed_at: null,
-  overdue: false, due_soon: true, needs_reassignment: false, returned: false,
+  overdue: false, due_soon: true, needs_reassignment: false, unread_updates: false, returned: false,
   latest_reason: { kind: 'blocked', note: 'waiting on supplier', at: '2026-10-17T09:00:00Z', actor_name: 'Asha' },
   actions: {
     can_edit: true, can_delete: false, can_change_assignee: true, can_comment: true,
@@ -94,6 +94,7 @@ describe('server task -> client task', () => {
   it('maps people by their `name`, the reason, and the actions the server allows', () => {
     const task = mapTask(serverTask());
 
+    expect(task.teamId).toBe('team1');
     expect(task.number).toBe(7);
     expect(task.assignee.displayName).toBe('Ravi');
     expect(task.creator.displayName).toBe('Asha');
@@ -111,6 +112,18 @@ describe('server task -> client task', () => {
     expect(task.project).toBe('P1');
   });
 
+  it('maps a caller-scoped reply update', () => {
+    const wire: WireTaskUpdateNotification = {
+      id: 'n1', kind: 'reply', task_id: 't1', task_number: 42, title: 'Wire harness', actor_name: 'Ravi',
+      summary: 'Reviewed the drawing', team: 'NPI', created_at: '2026-12-06T08:00:00Z',
+    };
+
+    expect(mapTaskUpdateNotification(wire)).toEqual({
+      id: 'n1', kind: 'reply', taskId: 't1', taskNumber: 42, title: 'Wire harness', actorName: 'Ravi',
+      summary: 'Reviewed the drawing', team: 'NPI', createdAt: '2026-12-06T08:00:00Z',
+    });
+  });
+
   it('shows a placeholder instead of crashing when the assignee is missing', () => {
     const task = mapTask(serverTask({ assignee: null, needs_reassignment: true }));
 
@@ -123,7 +136,7 @@ describe('server timeline entry and board team', () => {
   it('maps a comment whose actor is gone', () => {
     const entry: WireActivity = {
       id: 'a1', task_id: 't1', task_title: 'Wire harness', actor: null, kind: 'comment', source: 'workboard',
-      field: null, old_value: null, new_value: null, note: 'Parts arrive Monday', created_at: '2026-10-17T10:00:00Z',
+      field: null, old_value: null, new_value: null, note: 'Parts arrive Monday', created_at: '2026-10-17T10:00:00Z', attachments: [],
     };
 
     const item = mapActivity(entry);

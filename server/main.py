@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from auth.routers import router as auth_router
 from core.exceptions import register_exception_handlers
 from identity.routers import router as identity_router
+from notifications.routers import router as notifications_router
 from standups.routers import router as standups_router
 from tasks.routers import router as tasks_router
 
@@ -18,6 +19,7 @@ register_exception_handlers(app)
 app.include_router(identity_router, prefix="/api")
 app.include_router(tasks_router, prefix="/api")
 app.include_router(standups_router, prefix="/api")
+app.include_router(notifications_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 
 

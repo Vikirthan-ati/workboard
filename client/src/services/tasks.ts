@@ -67,3 +67,8 @@ export async function addComment(id: string, body: string): Promise<ActivityItem
   const { data } = await apiClient.post<WireActivity>(`/tasks/${id}/comments`, { body });
   return mapActivity(data);
 }
+
+export async function getActivityAttachmentPreview(url: string): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(url, { responseType: 'blob' });
+  return data;
+}

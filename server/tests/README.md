@@ -36,6 +36,8 @@ cd server
 | `test_directory_search.py` | 12 | The picker's search and filters, the `admins=true` list, adding and removing an admin who is on no team, only an admin may |
 | `test_pagination.py` | 18 | Server-side paging of `/people` and `/audit-log` |
 | `test_database_rules.py` | 23 | What Postgres itself enforces, written to directly (identity and tasks) |
+| `test_notifications.py` | 9 | Reply recipient selection, unread-only listing, per-recipient read state, task card unread flag, comments-seen and access isolation; all service credentials are absent/faked |
+| `test_notification_slack.py` | 3 | Reply DM blocks, deep link, failure/retry and missing Slack id, using fake Slack calls |
 | `test_app.py` | 13 | Health, settings (no database default, a plain `postgresql://` URL gets the driver), unexpected errors, unknown routes, and that the server's "today" is the Indian date (`conftest.py` runs the suite in `Asia/Kolkata`, as production does) |
 | `test_text_edge_cases.py` | 5 | Non-ASCII, emoji and combining characters stored and returned exactly (tasks, comments, team names, reasons, search); length limits count characters, not bytes; a NUL character in any text field or in the search is a 422 `invalid_input`, never a 500, and changes nothing |
 | `test_concurrency.py` | 18 | Races, each run 6 times with threads and a barrier: one person added to two teams at once lands on one; one person made manager of two teams manages one; two admins revoking each other leave exactly one (the loser gets `last_admin`) |

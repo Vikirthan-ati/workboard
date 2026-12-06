@@ -1,6 +1,5 @@
-"""The DM card an assignee gets and what they can do on it: queued with the task, sent after, redrawn when the status changes,
-a status dropdown whose moves go on the timeline under their name (marked as from Slack), a Comment button, a lock once the
-task is Done, and the reasons for moves shown in the card's thread. Slack is a fake throughout. People and work are made up."""
+"""The task DM card and thread controls: queued, sent, redrawn as the status changes, and replies synced to the board.
+Slack is a fake throughout. People and work are made up."""
 import uuid
 
 import pytest
@@ -29,8 +28,10 @@ def slack(monkeypatch):
         return f"D-{slack_user_id}"
 
     def post_message(token, channel, text, blocks_, thread_ts=None, color=None):
-        state["posted"].append({"channel": channel, "text": text, "blocks": blocks_, "thread_ts": thread_ts, "color": color})
-        return f"1700000000.{len(state['posted']):06d}"
+        ts = f"1700000000.{len(state['posted']) + 1:06d}"
+        state["posted"].append({"channel": channel, "text": text, "blocks": blocks_, "thread_ts": thread_ts,
+                                "color": color, "ts": ts})
+        return ts
 
     def update_message(token, channel, ts, text, blocks_, color=None):
         state["updated"].append({"channel": channel, "ts": ts, "text": text, "blocks": blocks_, "color": color})
@@ -75,6 +76,16 @@ def dropdown(card_blocks):
 def selected(card_blocks):
     """The status the dropdown shows as chosen, as its label."""
     return dropdown(card_blocks)["initial_option"]["text"]["text"]
+
+
+def message_by_ts(slack, ts):
+    return next(message for message in reversed(slack["posted"] + slack["updated"]) if message.get("ts") == ts)
+
+
+def controls_for(db, slack, task_id):
+    row = db.scalar(select(SlackDm).where(SlackDm.task_id == uuid.UUID(str(task_id)), SlackDm.replaced_at.is_(None)))
+    assert row is not None and row.message_ts is not None
+    return message_by_ts(slack, row.message_ts)
 
 
 def make_task(db, world, status="todo", **extra):
@@ -180,20 +191,20 @@ def test_the_dm_card_names_who_assigned_it_using_a_tag_or_a_name(db, world):
 
 
 @pytest.mark.parametrize("status,label", [("todo", "To Do"), ("in_progress", "In Progress"), ("blocked", "Blocked"), ("review", "Review")])
-def test_an_open_card_has_a_status_dropdown_showing_the_current_status_and_a_comment_button(db, world, status, label):
+def test_an_open_card_has_status_controls_on_the_card(db, world, status, label):
     text, card = card_for(world, status)
 
+    assert control_ids(card) == [blocks.STATUS_ACTION]
     menu = dropdown(card)
     assert [o["text"]["text"] for o in menu["options"]] == ["To Do", "In Progress", "Blocked", "Review"]  # never Done
     assert selected(card) == label and menu["initial_option"] in menu["options"]
-    assert control_ids(card) == [blocks.STATUS_ACTION, blocks.COMMENT_ACTION]
     assert text.startswith("Task #12 ") and f"({label})" in text and "Design <weld> jig" not in str(card)  # the title is escaped
 
 
 def test_a_done_card_is_locked_and_shows_the_reviewers_last_remarks(db, world):
     _, card = card_for(world, "done", reviewer_note=("Asha", "Shipped & verified <ok>"))
 
-    assert control_ids(card) == [] and dropdown(card) is None  # no dropdown, no Comment
+    assert control_ids(card) == [] and dropdown(card) is None  # no dropdown, no Reply
     assert "locked" in str(card) and "removed a few days after" in str(card)
     assert "*Asha* · reviewer\nShipped &amp; verified &lt;ok&gt;" in card[-1]["text"]["text"]
     assert "reviewer" not in str(card_for(world, "done", reviewer_note=None)[1])  # no remarks given: nothing is invented
@@ -201,8 +212,8 @@ def test_a_done_card_is_locked_and_shows_the_reviewers_last_remarks(db, world):
 
 def test_the_card_says_review_is_waiting_but_can_still_be_moved_back(db, world):
     _, card = card_for(world, "review")
-
-    assert "Waiting for your manager" in str(card) and dropdown(card) is not None
+    assert "Waiting for your manager" in str(card)
+    assert selected(card) == "Review" and "In Progress" in str(dropdown(card)["options"])
 
 
 def test_the_card_carries_the_task_number_and_not_a_who_assigned_it_line(db, world):
@@ -240,7 +251,17 @@ def test_the_card_follows_the_block_kit_rules_a_fake_slack_cannot_check(db, worl
                 assert len(element["value"]) <= 2000 and len(element["text"]["text"]) <= 75
 
 
-def test_the_bar_colour_is_sent_as_an_attachment_and_plain_blocks_without_one():
+def test_task_cards_keep_the_coloured_attachment():
+    actions = {"type": "actions", "elements": [{"type": "button", "action_id": "reply"}]}
+    details = {"type": "section", "text": {"type": "mrkdwn", "text": "Task details"}}
+    task_card = client._content("task fallback", [details, actions], "#cf3f3f")
+
+    assert task_card == {
+        "attachments": [{"color": "#cf3f3f", "blocks": [details, actions], "fallback": "task fallback"}],
+    }
+
+
+def test_other_messages_keep_their_coloured_attachment_layout():
     with_bar = client._content("t", [{"type": "divider"}], "#3cbfad")
     plain = client._content("t", [{"type": "divider"}], None)
 
@@ -259,7 +280,7 @@ def test_a_new_task_sends_its_assignee_a_dm_card_and_remembers_where(db, world, 
     assert slack["opened"] == ["U0RAVI1234"]
     [post] = slack["posted"]
     assert post["channel"] == "D-U0RAVI1234" and post["color"] == "#cf3f3f" and "Design weld jig" in post["text"]
-    assert control_ids(post["blocks"]) == [blocks.STATUS_ACTION, blocks.COMMENT_ACTION]
+    assert post["thread_ts"] is None and control_ids(post["blocks"]) == [blocks.STATUS_ACTION]
     [row] = dms(db)
     assert (row.status, row.dm_channel, row.message_ts, row.person_id) == ("sent", "D-U0RAVI1234", "1700000000.000001", world["ravi"].id)
 
@@ -284,7 +305,11 @@ def test_a_slack_failure_leaves_the_card_pending_and_never_affects_creating_the_
 
     slack["fail"] = None
     dm.send_pending(world["team_id"])  # the next flush sends it
-    assert [r.status for r in dms(db)] == ["sent"] and len(slack["posted"]) == 1
+    [row] = dms(db)
+    assert row.status == "sent"
+    card = message_by_ts(slack, row.message_ts)
+    assert card["color"] is not None and card["thread_ts"] is None
+    assert dropdown(card["blocks"]) is not None
 
 
 def test_a_card_is_redrawn_when_the_manager_moves_the_task_on_the_board(db, world, slack):
@@ -294,9 +319,11 @@ def test_a_card_is_redrawn_when_the_manager_moves_the_task_on_the_board(db, worl
     res = world["directory"].call(world["asha"], "POST", f"/tasks/{task_id}/status", json={"to": "in_progress"})
 
     assert res.status_code == 200
-    [update] = slack["updated"]
+    [row] = dms(db)
+    update = message_by_ts(slack, row.message_ts)
     assert (update["channel"], update["ts"]) == ("D-U0RAVI1234", "1700000000.000001")
-    assert selected(update["blocks"]) == "In Progress" and "In Progress" in str(update["blocks"])
+    assert "In Progress" in str(update["blocks"])
+    assert selected(update["blocks"]) == "In Progress"
 
 
 def test_marking_it_done_on_the_board_locks_the_card_and_shows_the_remarks_on_it(db, world, slack):
@@ -304,8 +331,8 @@ def test_marking_it_done_on_the_board_locks_the_card_and_shows_the_remarks_on_it
     for to, note in (("in_progress", None), ("review", None), ("done", "Verified on the rig, well done.")):
         world["directory"].call(world["asha"], "POST", f"/tasks/{task_id}/status", json={"to": to, "note": note})
 
-    locked = slack["updated"][-1]
-
+    [row] = dms(db)
+    locked = message_by_ts(slack, row.message_ts)
     assert dropdown(locked["blocks"]) is None and control_ids(locked["blocks"]) == []
     assert locked["blocks"][-1]["text"]["text"] == "*Asha* · reviewer\nVerified on the rig, well done."
 
@@ -324,8 +351,7 @@ def test_a_move_with_a_reason_is_posted_in_the_thread_so_the_assignee_can_see_wh
 
     move_on_board(world, task_id, "done", "Verified on the rig.\nShip it & celebrate")
 
-    [post] = slack["posted"]
-    assert post["thread_ts"] == "1700000000.000001" and post["color"] == blocks.MANAGER_BAR
+    post = next(post for post in slack["posted"] if post["thread_ts"] and post["color"] == blocks.MANAGER_BAR)
     body = post["blocks"][0]["text"]["text"]
     assert body.startswith("*Asha* · manager\nMoved it to *Done*\n> Verified on the rig.\n> Ship it &amp; celebrate")
     assert post["text"] == "Asha moved it to Done: Verified on the rig.\nShip it & celebrate"
@@ -337,7 +363,7 @@ def test_a_move_without_a_reason_is_still_posted_in_the_thread(db, world, slack)
 
     move_on_board(world, task_id, "in_progress")
 
-    [post] = slack["posted"]
+    post = next(post for post in slack["posted"] if post["thread_ts"] and post["color"] == blocks.MANAGER_BAR)
     assert "Moved it to *In Progress*" in post["blocks"][0]["text"]["text"] and ">" not in post["blocks"][0]["text"]["text"]
 
 
@@ -357,8 +383,7 @@ def test_an_assignees_own_reason_is_kept_in_the_thread_with_their_bar(db, world,
 
     assert interactions.move("U0RAVI1234", str(task.id), "blocked", "Waiting on the supplier") is None
 
-    [post] = slack["posted"]
-    assert post["thread_ts"] == "5.5" and post["color"] == blocks.ASSIGNEE_BAR
+    post = next(post for post in slack["posted"] if post["thread_ts"] and post["color"] == blocks.ASSIGNEE_BAR)
     assert "*Ravi* · you\nMoved it to *Blocked*\n> Waiting on the supplier" in post["blocks"][0]["text"]["text"]
 
 
@@ -371,8 +396,8 @@ def test_choosing_a_status_moves_the_task_and_redraws_the_card(db, world, slack)
 
     db.expire_all()
     assert db.get(Task, task.id).status == "in_progress"
-    assert slack["updated"][-1]["ts"] == "5.5" and selected(slack["updated"][-1]["blocks"]) == "In Progress"
-    [post] = slack["posted"]  # no reason given, but the move itself is posted in the thread
+    assert selected(controls_for(db, slack, task.id)["blocks"]) == "In Progress"
+    post = next(post for post in slack["posted"] if post["thread_ts"] == "5.5" and post["color"] == blocks.ASSIGNEE_BAR)
     assert "Moved it to *In Progress*" in post["blocks"][0]["text"]["text"]
 
 
@@ -400,7 +425,7 @@ def test_a_refused_choice_says_why_changes_nothing_and_puts_the_dropdown_back(db
     db.expire_all()
     assert db.get(Task, task.id).status == "todo"
     if who != "UNOBODY999":
-        assert selected(slack["updated"][-1]["blocks"]) == "To Do"  # the card was redrawn from the real status
+        assert selected(controls_for(db, slack, task.id)["blocks"]) == "To Do"  # the thread menu was redrawn from the real status
 
 
 def test_a_locked_card_cannot_be_moved_even_from_an_old_message(db, world, slack):
@@ -439,7 +464,7 @@ def test_cancelling_the_reason_form_redraws_the_card_from_its_real_status(db, wo
     interactions.reset_card(str(task.id))
     interactions.reset_card("not-a-uuid")  # nothing to do, and no error
 
-    assert selected(slack["updated"][-1]["blocks"]) == "In Progress"
+    assert selected(controls_for(db, slack, task.id)["blocks"]) == "In Progress"
 
 
 # ---- comments from the assignee ----
@@ -499,6 +524,7 @@ def test_the_comment_form_opens_only_while_the_person_may_comment(db, world):
 
     view, problem = interactions.comment_view("U0RAVI1234", str(task.id))
     assert problem is None and view["callback_id"] == "wb_comment_submit" and view["private_metadata"] == str(task.id)
+    assert view["title"]["text"] == "Reply to task" and view["submit"]["text"] == "Send reply"
 
     task.status = "done"
     db.commit()
@@ -567,6 +593,35 @@ def test_the_listener_builds_offline_and_stays_quiet_without_tokens(capsys):
     assert "Slack listener not started" in capsys.readouterr().out
 
 
+def test_reply_opens_the_task_thread_and_native_assignee_replies_sync_once_to_the_board(db, world, slack, monkeypatch):
+    task = make_sent_card(db, world)
+    monkeypatch.setattr(interactions.notification_dm, "send_pending", lambda _team_id: None)
+
+    assert interactions.start_reply_thread("U0RAVI1234", "D1", str(task.id)) is None
+    assert slack["updated"]
+    assert control_ids(slack["updated"][-1]["blocks"]) == [blocks.STATUS_ACTION]
+
+    assert interactions.thread_reply("U0RAVI1234", "D1", "5.5", "1700000000.123456", "Parts arrived.") is None
+    # Slack may retry an Events API delivery. The same message timestamp creates only one timeline entry.
+    assert interactions.thread_reply("U0RAVI1234", "D1", "5.5", "1700000000.123456", "Parts arrived.") is None
+
+    db.expire_all()
+    [entry] = db.scalars(select(TaskActivity).where(TaskActivity.task_id == task.id, TaskActivity.kind == "comment")).all()
+    assert (entry.actor_id, entry.source, entry.note) == (world["ravi"].id, "slack", "Parts arrived.")
+    assert len(slack["posted"]) == 0  # Slack's own assignee reply is saved without being echoed by the bot
+
+
+def test_thread_reply_ignores_another_person_and_an_unrelated_dm(db, world, slack):
+    task = make_sent_card(db, world)
+    world["meena"].slack_user_id = "U0MEENA999"
+    db.commit()
+
+    assert interactions.thread_reply("U0MEENA999", "D1", "5.5", "1700000000.123456", "Not mine") is None
+    assert interactions.thread_reply("U0RAVI1234", "D-OTHER", "5.5", "1700000000.123457", "Not this DM") is None
+    assert db.scalars(select(TaskActivity).where(TaskActivity.task_id == task.id, TaskActivity.kind == "comment")).all() == []
+    assert slack["posted"] == []
+
+
 # ---- reassignment: the new assignee's card, with what was already said ----
 
 @pytest.fixture
@@ -610,12 +665,14 @@ def test_a_reassigned_task_gives_the_new_assignee_a_card_and_closes_the_old_one(
     assert (old.person_id, old.status, old.replaced_at is not None) == (world["ravi"].id, "sent", True)
     assert (new.person_id, new.status, new.replaced_at, new.reassigned_by) == (omar.id, "sent", None, world["asha"].id)
     assert slack["opened"] == ["U0RAVI1234", "U0OMAR5678"]
-    card = slack["posted"][1]  # the first post of the new assignee's DM is the card itself
+    card = next(post for post in slack["posted"] if post["channel"] == "D-U0OMAR5678" and post["thread_ts"] is None and post["color"])
     assert card["channel"] == "D-U0OMAR5678" and card["thread_ts"] is None and "Design weld jig" in card["text"]
-    assert blocks.STATUS_ACTION in control_ids(card["blocks"]) and selected(card["blocks"]) == "To Do"  # theirs to move
-    closed = slack["updated"][-1]
+    assert control_ids(card["blocks"]) == [blocks.STATUS_ACTION]
+    [new_card] = [row for row in dms(db) if row.person_id == omar.id]
+    assert selected(card["blocks"]) == "To Do" and new_card.message_ts == card["ts"]  # theirs to move
+    closed = message_by_ts(slack, old.message_ts)
     assert (closed["channel"], closed["ts"]) == ("D-U0RAVI1234", old.message_ts)
-    assert control_ids(closed["blocks"]) == [] and "Reassigned to Omar" in message_text(closed)  # no buttons, and who has it now
+    assert "Changed the assignee: Ravi → Omar" in message_text(closed)  # the old assignee keeps the thread and sees the handoff
 
 
 def test_the_new_assignee_gets_what_was_already_said_and_done_under_their_card(db, world, slack, omar):
@@ -627,18 +684,14 @@ def test_the_new_assignee_gets_what_was_already_said_and_done_under_their_card(d
     reassign(world, task, omar)
 
     _, new = dms(db)
-    handover = slack["posted"][-1]
+    handover = next(p for p in slack["posted"] if p["channel"] == "D-U0OMAR5678" and p["thread_ts"] == new.message_ts)
     assert (handover["channel"], handover["thread_ts"]) == ("D-U0OMAR5678", new.message_ts)  # in the new thread, under the new card
     text = message_text(handover)
     assert "*Asha* reassigned this task to you." in text and "Earlier on this task" in text  # the name in bold, as Slack shows it
     assert "Please use the new drawing." in text and "Moved it to *In Progress*" in text and "> Waiting on parts" in text
     assert "*Asha* · manager" in text and "*Ravi* · previous assignee" in text  # who said it, never "you" for the earlier assignee
     assert "· you" not in text
-    assert [m.ts for m in db.scalars(select(SlackDmMessage).where(SlackDmMessage.dm_id == new.id))] == [handover_ts(slack)]  # kept for clean-up
-
-
-def handover_ts(slack):
-    return f"1700000000.{len(slack['posted']):06d}"
+    assert [m.ts for m in db.scalars(select(SlackDmMessage).where(SlackDmMessage.dm_id == new.id))] == [handover["ts"]]
 
 
 def test_what_is_said_after_the_reassignment_goes_to_the_new_thread_and_the_old_card_stays_closed(db, world, slack, omar):
@@ -680,12 +733,13 @@ def test_a_task_reassigned_twice_hands_over_the_whole_story_and_each_old_card_na
 
     first, second, third = dms(db)
     assert [r.replaced_at is None for r in (first, second, third)] == [False, False, True]
-    handover = message_text(slack["posted"][-1])
-    assert slack["posted"][-1]["channel"] == "D-U0ZOE91011" and "Started on the fixture." in handover
+    handover_post = next(p for p in slack["posted"] if p["channel"] == "D-U0ZOE91011" and p["thread_ts"])
+    handover = message_text(handover_post)
+    assert "Started on the fixture." in handover
     assert "*Omar* · previous assignee" in handover
-    names = {u["channel"]: message_text(u) for u in slack["updated"] if "Reassigned to" in message_text(u)}
-    assert "Reassigned to Zoe" in names["D-U0OMAR5678"]  # Omar's card names Zoe
-    assert "Reassigned to Omar" in names["D-U0RAVI1234"]  # Ravi's card was not rewritten with Zoe's name
+    names = {u["channel"]: f"{message_text(u)} {u['text']}" for u in slack["updated"] if "Changed the assignee" in message_text(u)}
+    assert "reassigned to Zoe" in names["D-U0OMAR5678"]  # Omar's card names Zoe
+    assert "Changed the assignee: Ravi → Omar" in names["D-U0RAVI1234"]  # Ravi's card keeps the first handoff
 
 
 def test_reassigning_to_someone_with_no_real_slack_id_closes_the_old_card_and_sends_nothing_new(db, world, slack):
@@ -696,8 +750,9 @@ def test_reassigning_to_someone_with_no_real_slack_id_closes_the_old_card_and_se
 
     old, = dms(db)
     assert old.replaced_at is not None
-    assert len(slack["posted"]) == posted and slack["opened"] == ["U0RAVI1234"]
-    assert "Reassigned to Meena" in message_text(slack["updated"][-1])
+    assert len(slack["posted"]) == posted + 1 and slack["opened"] == ["U0RAVI1234"]
+    assert "Changed the assignee: Ravi → Meena" in message_text(slack["posted"][-1])
+    assert "Changed the assignee: Ravi → Meena" in message_text(slack["updated"][-1])
 
 
 def test_a_card_that_was_never_sent_is_dropped_and_only_the_new_assignee_gets_one(db, world, slack, omar):
@@ -738,7 +793,8 @@ def test_a_long_story_is_cut_to_the_latest_ten_entries_and_says_how_many_are_lef
 
     reassign(world, task, omar)
 
-    text = message_text(slack["posted"][-1])
+    handover = next(p for p in slack["posted"] if p["channel"] == "D-U0OMAR5678" and p["thread_ts"])
+    text = message_text(handover)
     assert "Comment number 11" in text and "Comment number 00" not in text
     assert "3 earlier entries are not shown" in text  # 12 comments and the reassignment make 13; ten are shown
 
@@ -786,11 +842,12 @@ def test_deleting_a_task_removes_its_card_and_the_replies_under_it_from_slack_an
     task_id = create(world, "Design weld jig", world["ravi"]).json()["id"]
     board_comment(world, task_id, world["asha"], "Please share the drawing.")  # a reply under the card
     [card] = dms(db)
-    [reply] = db.scalars(select(SlackDmMessage.ts).where(SlackDmMessage.dm_id == card.id)).all()
+    messages = list(db.scalars(select(SlackDmMessage.ts).where(SlackDmMessage.dm_id == card.id).order_by(SlackDmMessage.created_at)))
+    assert len(messages) == 1
 
     assert delete_task(world, task_id).status_code == 204
 
-    assert gone["deleted"] == [(card.dm_channel, reply), (card.dm_channel, card.message_ts)]  # the reply first, then the card
+    assert gone["deleted"] == [(card.dm_channel, ts) for ts in messages] + [(card.dm_channel, card.message_ts)]
     assert gone["homes"] == ["U0RAVI1234"]  # the row leaves the assignee's Home tab at once
 
 
@@ -809,11 +866,12 @@ def test_a_slack_failure_never_breaks_the_delete_and_the_other_messages_are_stil
     board_comment(world, task_id, world["asha"], "Please share the drawing.")
     gone["fail"].append(SlackError("Slack refused it: ratelimited."))  # the first message cannot be deleted
     [card] = dms(db)
+    messages = list(db.scalars(select(SlackDmMessage.ts).where(SlackDmMessage.dm_id == card.id).order_by(SlackDmMessage.created_at)))
 
     assert delete_task(world, task_id).status_code == 204
 
     assert db.get(Task, uuid.UUID(task_id)) is None
-    assert gone["deleted"] == [(card.dm_channel, card.message_ts)]  # the card still went
+    assert gone["deleted"] == [(card.dm_channel, ts) for ts in messages[1:]] + [(card.dm_channel, card.message_ts)]
 
 
 def test_a_message_that_is_already_gone_from_slack_is_not_a_problem(db, world, slack, gone):

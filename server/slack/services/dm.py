@@ -47,7 +47,7 @@ def record_reassignment(db: Session, task: Task, new_assignee: Person, actor: Pe
         db.add(SlackDm(task_id=task.id, person_id=new_assignee.id, reassigned_by=actor.id))
 
 
-def thread_entries(db: Session, task: Task, *, limit: int, you: uuid.UUID, kinds: tuple[str, ...] | None = None) -> tuple[list[tuple], int]:
+def thread_entries(db: Session, task: Task, *, limit: int | None, you: uuid.UUID, kinds: tuple[str, ...] | None = None) -> tuple[list[tuple], int]:
     """The newest `limit` timeline entries of the task, oldest first, as the lines a thread shows, and how many older ones are
     left out. Each is (who, role, kind, field, old, new, note, source, when). The role is relative to `you`, the person the
     thread is for: "you", "manager", "admin", or "previous assignee" for anyone else who acted on it."""
@@ -69,7 +69,12 @@ def thread_entries(db: Session, task: Task, *, limit: int, you: uuid.UUID, kinds
         return "admin" if getattr(people.get(actor_id), "is_admin", False) else "previous assignee"
 
     lines = [
-        (people[e.actor_id].name if e.actor_id in people else "Someone", role(e.actor_id), e.kind, e.field, e.old_value, e.new_value, e.note, e.source, e.created_at)
+        (
+            people[e.actor_id].name if e.actor_id in people else "Someone", role(e.actor_id), e.kind, e.field,
+            e.old_value, e.new_value,
+            e.note or ("Media: " + ", ".join(file.name for file in e.attachments) if e.attachments else None),
+            e.source, e.created_at,
+        )
         for e in entries
     ]
     return lines, max(0, total - len(entries))
@@ -152,7 +157,7 @@ def _reviewer_note(db: Session, task: Task) -> tuple[str, str] | None:
 
 
 def refresh_card(task_id: uuid.UUID) -> None:
-    """Redraw the task's DM card from its current state (buttons and status), after a change on either side. Never raises."""
+    """Redraw the colored task card after a task change. Never raises."""
     settings = get_settings()
     if not settings.slack_configured:
         return
@@ -168,6 +173,35 @@ def refresh_card(task_id: uuid.UUID) -> None:
             client.update_message(settings.slack_bot_token, row.dm_channel, row.message_ts, text, card, color=blocks.card_color(task))
     except Exception:  # noqa: BLE001
         logger.exception("Refreshing the DM card for task %s failed", task_id)
+
+
+def post_thread_notice(channel: str, root_ts: str, text: str) -> None:
+    """Post and track a bot notice in an active task thread, such as a rejected overlong reply."""
+    settings = get_settings()
+    if not settings.slack_configured:
+        return
+    try:
+        with SessionLocal() as db:
+            row = db.scalar(
+                select(SlackDm).join(Task, Task.id == SlackDm.task_id).where(
+                    SlackDm.dm_channel == channel,
+                    SlackDm.message_ts == root_ts,
+                    SlackDm.status == "sent",
+                    SlackDm.replaced_at.is_(None),
+                    Task.is_deleted.is_(False),
+                )
+            )
+            if row is None:
+                return
+            ts = client.post_message(
+                settings.slack_bot_token, channel, text,
+                [{"type": "section", "text": {"type": "plain_text", "text": text[:2900]}}],
+                thread_ts=root_ts,
+            )
+            db.add(SlackDmMessage(dm_id=row.id, ts=ts))
+            db.commit()
+    except Exception:  # noqa: BLE001
+        logger.exception("Posting a notice in task thread %s failed", root_ts)
 
 
 def removal_plan(db: Session, task_id: uuid.UUID) -> tuple[list[tuple[str, str]], str | None]:
@@ -246,8 +280,18 @@ def close_replaced(task_id: uuid.UUID) -> None:
             if row is None or task is None or not row.dm_channel or not row.message_ts:
                 return
             now_has = db.get(Person, task.assignee_id) if task.assignee_id else None
-            text, card = blocks.reassigned_card(task, now_has.name if now_has else "someone else")
+            old_assignee = db.get(Person, row.person_id) if row.person_id else None
+            new_name = now_has.name if now_has else "someone else"
+            text, card = blocks.reassigned_card(task, new_name, old_assignee.name if old_assignee else None)
             client.update_message(settings.slack_bot_token, row.dm_channel, row.message_ts, text, card, color=blocks.card_color(task))
+            if old_assignee:
+                notice_text, notice_blocks = blocks.reassignment_notice(task, old_assignee.name, new_name)
+                ts = client.post_message(
+                    settings.slack_bot_token, row.dm_channel, notice_text, notice_blocks,
+                    thread_ts=row.message_ts, color=blocks.MANAGER_BAR,
+                )
+                db.add(SlackDmMessage(dm_id=row.id, ts=ts))
+                db.commit()
     except Exception:  # noqa: BLE001
         logger.exception("Closing the old DM card of task %s failed", task_id)
 

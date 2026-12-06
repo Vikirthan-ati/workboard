@@ -1,16 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { TaskDetailSheet } from './TaskDetailSheet';
 import type { ActivityItem, Me, Task, Transition } from '../../../app/types/types';
 
-const h = vi.hoisted(() => ({ detail: {} as Record<string, unknown>, comment: vi.fn() }));
+const h = vi.hoisted(() => ({ detail: {} as Record<string, unknown>, comment: vi.fn(), commentsSeen: vi.fn() }));
 vi.mock('../hooks', () => ({
   useTask: () => h.detail,
   useAddComment: () => ({ mutate: h.comment, isPending: false }),
   useDeleteTask: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateTask: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+vi.mock('../../notifications/hooks', () => ({ useMarkTaskCommentsSeen: () => ({ mutate: h.commentsSeen }) }));
 vi.mock('../../../app/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
 const ann = { id: 'a', displayName: 'Ann Member', email: 'ann@example.test', active: true };
@@ -18,14 +20,14 @@ const actions = { canEdit: false, canDelete: false, canChangeAssignee: false, ca
 const task = (over: Omit<Partial<Task>, 'actions'> & { actions?: Partial<typeof actions> } = {}) =>
   ({
     id: 'k1', number: 12, title: 'Order parts', description: '', status: 'in_progress', priority: 'high', dueAt: null,
-    creator: ann, assignee: ann, returnedCount: 0, overdue: false, dueSoon: false, needsReassignment: false, returned: false, latestReason: null,
+    creator: ann, assignee: ann, returnedCount: 0, overdue: false, dueSoon: false, needsReassignment: false, unreadUpdates: false, returned: false, latestReason: null,
     ...over, actions: { ...actions, ...over.actions },
   }) as unknown as Task;
 const comment: ActivityItem = { id: 'c1', kind: 'comment', actor: ann, note: 'On it', source: 'workboard', createdAt: '2026-10-18T09:30:00Z' } as unknown as ActivityItem;
 const show = (t: Task, props: Partial<React.ComponentProps<typeof TaskDetailSheet>> = {}, timeline: ActivityItem[] = []) => {
   h.detail = { data: { task: t, timeline }, isError: false };
   const handlers = { onClose: vi.fn(), onEdit: vi.fn(), onTransition: vi.fn() };
-  render(<TaskDetailSheet taskId="k1" me={{ assignable: [ann] } as unknown as Me} {...handlers} {...props} />);
+  render(<MemoryRouter><TaskDetailSheet taskId="k1" me={{ assignable: [ann] } as unknown as Me} {...handlers} {...props} /></MemoryRouter>);
   return handlers;
 };
 
@@ -34,17 +36,34 @@ beforeEach(() => h.comment.mockReset());
 describe('TaskDetailSheet', () => {
   it('says "Task not found" on an error and "Loading…" while loading', () => {
     h.detail = { data: undefined, isError: true };
-    const { unmount } = render(<TaskDetailSheet taskId="k1" me={{} as Me} onClose={vi.fn()} onEdit={vi.fn()} onTransition={vi.fn()} />);
+    const { unmount } = render(<MemoryRouter><TaskDetailSheet taskId="k1" me={{} as Me} onClose={vi.fn()} onEdit={vi.fn()} onTransition={vi.fn()} /></MemoryRouter>);
     expect(screen.getByText('Task not found')).toBeInTheDocument();
     unmount();
     h.detail = { data: undefined, isError: false };
-    render(<TaskDetailSheet taskId="k1" me={{} as Me} onClose={vi.fn()} onEdit={vi.fn()} onTransition={vi.fn()} />);
+    render(<MemoryRouter><TaskDetailSheet taskId="k1" me={{} as Me} onClose={vi.fn()} onEdit={vi.fn()} onTransition={vi.fn()} /></MemoryRouter>);
     expect(screen.getByText('Loading…')).toBeInTheDocument();
   });
 
   it('shows the short task id when the task is opened, the same one the Slack card carries', () => {
     show(task());
     expect(screen.getByText('Task #12')).toBeInTheDocument();
+  });
+
+  it('keeps the comment box fixed outside the scrollable thread and opens at the newest comment', () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => 240 });
+    try {
+      const newest = { ...comment, id: 'c2', note: 'Latest reply' };
+      show(task(), {}, [comment, newest]);
+      const thread = screen.getByTestId('task-comments-scroll');
+      const composer = screen.getByLabelText('Add a comment').closest('form');
+      expect(thread.scrollTop).toBe(240);
+      expect(thread).not.toContainElement(composer);
+      expect(screen.getByText('Latest reply')).toBeInTheDocument();
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight');
+    }
   });
 
   it('shows the support person just below the assignee, and no Support row when there is none', () => {

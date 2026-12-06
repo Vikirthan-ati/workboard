@@ -1,12 +1,12 @@
 /* wire (snake_case) -> frontend (camelCase). The single boundary between backendTypes and app/types. */
 import type {
-  ActivityItem, AllTeamsReport, AuditEntry, BoardTeam, ChannelMembers, Me, Page, PersonRecord, PersonSummary, Priority, ReportBlock, Task, TaskReason,
+  ActivityItem, AllTeamsReport, AuditEntry, BoardTeam, ChannelMembers, Me, Page, PersonRecord, PersonSummary, Priority, TaskUpdateNotification, ReportBlock, Task, TaskReason,
   StandupChannel, StandupPost, Suggestion, SuggestionKind, SuggestionsPage, SuggestionState, TeamRecord, TeamReport, TeamsBlock,
 } from '../app/types/types';
 import type { ReportCounts } from '../app/domain/report';
 import type {
   WireActivity, WireAllTeamsReport, WireAudit, WireBoard, WireBoardTeam, WireChannelMembers, WireIdentity, WirePage, WirePersonSummary,
-  WireReportBlock, WireReportCounts, WireStandupChannel, WireStandupPost, WireSuggestion, WireSuggestionsPage, WireTask, WireTeam,
+  WireTaskUpdateNotification, WireReportBlock, WireReportCounts, WireStandupChannel, WireStandupPost, WireSuggestion, WireSuggestionsPage, WireTask, WireTeam,
   WireTeamReport, WireTeamsBlock,
 } from './backendTypes';
 
@@ -89,6 +89,7 @@ export const mapSuggestionsPage = (p: WireSuggestionsPage): SuggestionsPage => (
 
 export const mapTask = (t: WireTask): Task => ({
   id: t.id,
+  teamId: t.team_id,
   number: t.number,
   title: t.title,
   description: t.description,
@@ -106,6 +107,7 @@ export const mapTask = (t: WireTask): Task => ({
   overdue: t.overdue,
   dueSoon: t.due_soon,
   needsReassignment: t.needs_reassignment,
+  unreadUpdates: t.unread_updates,
   returned: t.returned,
   latestReason: t.latest_reason
     ? ({ kind: t.latest_reason.kind, note: t.latest_reason.note, at: t.latest_reason.at, actorName: t.latest_reason.actor_name } as TaskReason)
@@ -124,6 +126,18 @@ export const mapTask = (t: WireTask): Task => ({
   },
 });
 
+export const mapTaskUpdateNotification = (n: WireTaskUpdateNotification): TaskUpdateNotification => ({
+  id: n.id,
+  kind: n.kind,
+  taskId: n.task_id,
+  taskNumber: n.task_number,
+  title: n.title,
+  actorName: n.actor_name,
+  summary: n.summary,
+  team: n.team,
+  createdAt: n.created_at,
+});
+
 export const mapActivity = (a: WireActivity): ActivityItem => ({
   id: a.id,
   taskId: a.task_id,
@@ -136,6 +150,13 @@ export const mapActivity = (a: WireActivity): ActivityItem => ({
   newValue: a.new_value,
   note: a.note,
   createdAt: a.created_at,
+  attachments: (a.attachments ?? []).map((file) => ({
+    id: file.id,
+    name: file.name,
+    mimetype: file.mimetype,
+    permalink: file.permalink,
+    previewUrl: file.preview_url,
+  })),
 });
 
 /** True when the signed-in person runs a team: the only case that has a board of their own to act on. */

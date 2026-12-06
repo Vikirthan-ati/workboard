@@ -2,6 +2,7 @@ import axios from 'axios';
 import { clearSession, getSession } from './session';
 
 export const UNAUTHORIZED_EVENT = 'workboard:unauthorized';
+export const FORBIDDEN_EVENT = 'workboard:forbidden';
 
 export const apiClient = axios.create({ baseURL: '/api' });
 
@@ -26,6 +27,7 @@ apiClient.interceptors.response.use(
       clearSession();
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
+    if (err.response?.status === 403 && !url.startsWith('/auth/')) window.dispatchEvent(new Event(FORBIDDEN_EVENT));
     return Promise.reject(err);
   },
 );

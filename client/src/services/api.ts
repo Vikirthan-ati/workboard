@@ -6,6 +6,7 @@ export * from './admin';
 export * from './teams';
 export * from './standups';
 export * from './reports';
+export * from './notifications';
 export * from './session';
-export { errorCode, errorMessage, UNAUTHORIZED_EVENT } from './axiosInstance';
+export { errorCode, errorMessage, FORBIDDEN_EVENT, UNAUTHORIZED_EVENT } from './axiosInstance';
 export type * from './backendTypes';

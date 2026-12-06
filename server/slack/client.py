@@ -5,6 +5,7 @@ carries only Slack's own error code (`channel_not_found`, `not_in_channel`, ...)
 """
 import http.cookiejar
 import threading
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -109,15 +110,14 @@ def channel_name(token: str, channel: str) -> str:
 def _content(text: str, blocks: list[dict], color: str | None) -> dict:
     """The message body. With a `color` the blocks go inside an attachment, which is the only way Slack draws a coloured bar
     down the side of a message. Slack shows a top-level `text` above an attachment, which would only repeat what the card
-    says, so here `text` goes in the attachment's `fallback` instead: still what a notification shows, not shown in the
-    message. Without a colour the blocks are plain and `text` is their notification text."""
+    says, so here `text` goes in the attachment's `fallback` instead."""
     if color:
         return {"attachments": [{"color": color, "blocks": blocks, "fallback": text}]}
     return {"text": text, "blocks": blocks}
 
 
 def post_message(
-    token: str, channel: str, text: str, blocks: list[dict], thread_ts: str | None = None, color: str | None = None
+    token: str, channel: str, text: str, blocks: list[dict], thread_ts: str | None = None, color: str | None = None,
 ) -> str:
     """Post a message and return its `ts`, which is both its id and, for a card, the thread its replies go under.
     `text` is what a notification shows; `blocks` is the card."""
@@ -139,6 +139,84 @@ def delete_message(token: str, channel: str, ts: str) -> None:
 def publish_home(token: str, slack_user_id: str, view: dict) -> None:
     """Replace what this person sees on the bot's Home tab."""
     _call(token, "views.publish", json={"user_id": slack_user_id, "view": view})
+
+
+def file_info(token: str, file_id: str) -> dict:
+    """Read fresh Slack-hosted file metadata; callers must validate the host before streaming its bytes."""
+    return _call(token, "files.info", data={"file": file_id})["file"]
+
+
+def find_dm_message_with_action(token: str, channel: str, action_id: str, value: str) -> str | None:
+    """Find a recent bot DM by its unique Block Kit action value, for messages created before their ts was stored."""
+    return find_dm_messages_with_actions(token, channel, action_id, {value}).get(value)
+
+
+def find_dm_messages_with_actions(token: str, channel: str, action_id: str, values: set[str]) -> dict[str, str]:
+    """Find recent bot DMs by unique Block Kit action values in one history request."""
+    messages = _call(token, "conversations.history", data={"channel": channel, "limit": "100"}).get("messages", [])
+    found: dict[str, str] = {}
+    for message in messages:
+        for block in message.get("blocks", []):
+            for element in block.get("elements", []):
+                value = element.get("value")
+                if element.get("action_id") == action_id and value in values and message.get("ts"):
+                    found[value] = message["ts"]
+        if len(found) == len(values):
+            break
+    return found
+
+
+def message_permalink(token: str, channel: str, message_ts: str) -> str:
+    """Return Slack's canonical link to a message, including the correct thread link for DM replies."""
+    try:
+        response = _http().get(
+            f"{API}/chat.getPermalink",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"channel": channel, "message_ts": message_ts},
+        )
+    except httpx.HTTPError as err:
+        raise SlackError("Slack could not be reached.") from err
+    if response.status_code != 200:
+        raise SlackError(f"Slack answered HTTP {response.status_code}.")
+    body = response.json()
+    if not body.get("ok"):
+        raise SlackError(f"Slack refused it: {body.get('error', 'unknown_error')}.")
+    return body["permalink"]
+
+
+def download_image(token: str, url: str, limit: int = 8 * 1024 * 1024) -> tuple[bytes, str]:
+    """Read one bounded Slack file without persisting it or sending credentials beyond Slack's file API host."""
+    target = url
+    for redirect in range(2):
+        parsed = urlsplit(target)
+        if parsed.scheme != "https" or parsed.hostname not in {"files.slack.com", "slack-files.com"}:
+            raise SlackError("Slack returned an unsupported file address.")
+        try:
+            headers = {"Authorization": f"Bearer {token}"} if parsed.hostname == "files.slack.com" else {}
+            with _http().stream("GET", target, headers=headers) as response:
+                if response.is_redirect:
+                    location = response.headers.get("location")
+                    if not location or redirect == 1:
+                        raise SlackError("Slack's file address could not be opened.")
+                    target = urljoin(target, location)
+                    continue
+                if response.status_code != 200:
+                    raise SlackError(f"Slack's file server answered HTTP {response.status_code}.")
+                length = response.headers.get("content-length")
+                if length and int(length) > limit:
+                    raise SlackError("This image is too large to preview.")
+                parts: list[bytes] = []
+                size = 0
+                for part in response.iter_bytes():
+                    size += len(part)
+                    if size > limit:
+                        raise SlackError("This image is too large to preview.")
+                    parts.append(part)
+                content_type = response.headers.get("content-type", "image/octet-stream").split(";", 1)[0].strip()
+                return b"".join(parts), content_type
+        except httpx.HTTPError as err:
+            raise SlackError("Slack's file could not be reached.") from err
+    raise SlackError("Slack's file address could not be opened.")
 
 
 def post_with_pdf(token: str, channel: str, text: str, filename: str, pdf: bytes) -> None:

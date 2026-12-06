@@ -142,6 +142,7 @@ export interface TaskReason {
 
 export interface Task {
   id: string;
+  teamId: string;
   /** The short id people can say aloud, shown as #<number> ("task #12") when a task is opened, and in Slack. One counter for every task. */
   number: number;
   title: string;
@@ -161,6 +162,7 @@ export interface Task {
   overdue: boolean;
   dueSoon: boolean;
   needsReassignment: boolean;
+  unreadUpdates: boolean;
   returned: boolean;
   latestReason: TaskReason | null;
   actions: TaskActions;
@@ -177,6 +179,27 @@ export interface ActivityItem {
   oldValue: string | null;
   newValue: string | null;
   note: string | null;
+  createdAt: string;
+  attachments: ActivityAttachment[];
+}
+
+export interface ActivityAttachment {
+  id: string;
+  name: string;
+  mimetype: string;
+  permalink: string | null;
+  previewUrl: string | null;
+}
+
+export interface TaskUpdateNotification {
+  id: string;
+  kind: 'reply' | 'status';
+  taskId: string;
+  taskNumber: number;
+  title: string;
+  actorName: string;
+  summary: string;
+  team: string;
   createdAt: string;
 }
 
