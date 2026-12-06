@@ -10,15 +10,27 @@ Day-by-day record for people who were not there. Newest entry first. Commit ids 
 | Admin Manage users (`/admin/manageusers`) | Teams, Users and admin-only Audit log tabs. Users has grouped roles, shared search/filter/table patterns, role changes, lead assignment, team-member removal and soft-removal of next-level managers. |
 | Manager Manage users (`/manager/manageusers`) | Complete. Managers see their own team; next-level managers can select a led team. |
 | Role-based routes and task links | Complete. `/admin` and `/manager` layouts, local `?next=` login return, task links that return to the caller's authorized team board, and session-only role caching. |
-| Task updates | Complete. Replies and status changes persist per manager in the database; Work Board bell, task-card marker, Slack bot DMs and manager-only Home-tab **Updates** view share the unread state. Full suite and typecheck pass; PR pending. |
+| Task updates | Complete. Replies and status changes persist per manager in the database; Work Board bell, task-card marker, Slack bot DMs and manager-only Home-tab **Updates** view share the unread state. PR #6 is merged. |
 | Board (one per team) | Real API. Admins and next-level managers select one authorized team board; task create/import follows the selected team. Managers remain on their own team's board. Task IDs use team routes. Task numbers remain workboard-wide. |
 | Standup suggestions | Suggestions use Slack ID matching across channels, manager/lead/admin team access, scheduled sync and manual reruns. Old-cycle cards are hidden after a newer standup or successful current-week sync; accepted cards stay attached to their tasks. E2E covers selection and adding; real standup DB/LLM credentials are not configured in this test environment. |
 | Local setup and production stack | `.env` (copy `.env.example`) drives `make dev` and `make prod-up`; the database password and URL are in no source file; `docker-compose.dev.yml`, `docker-compose.yml` (prod) and `Dockerfile.api` added |
 | Slack bot (13 Nov, `8aa2672`) and the weekly Slack directory pull (Phase 2) | Bot built: DM card per task, status moves and comments in its thread, a channel post with a PDF for bulk and standup additions (`server/slack/`, `docs/SLACK_SETUP.md`); not tried against real Slack. The directory pull is not started; data model carries `accepted_at` and comment `source`; until the pull exists the directory loads from a file (`make db-seed`) |
 | Frontend and backend tests | `make test` passes: 296 frontend tests, 1171 backend tests and 5 production bundle checks. |
-| Playwright specs | `make e2e` passes all 8 browser checks on a throwaway database. |
+| Playwright specs | `make e2e` passes all 9 browser checks on a throwaway database, including manager navigation and unread task updates. |
 | What is left | Real Google OAuth and the external standup DB/LLM/Slack integrations still need their credentials and environment for live checks. |
 | Team hierarchy plan | Steps 1–7 and 2b are implemented and checked in `plan/TEAM_HIERARCHY.md`; `make typecheck` and `make e2e` pass. |
+
+## 6 Dec 2026: E2E covers manager navigation and task updates
+
+**Summary.** Fixed the stale manager menu expectation and added browser coverage for opening and reading task updates. This branch starts at the current `dev` commit `8a9564a`, which includes merged PR #6.
+
+**What changed.** `client/e2e/process.spec.ts` now follows the manager's **Manage users** menu and verifies the manager sees only their own NPI team. It also opens a seeded reply update, checks that it routes to `/manager/npi/...`, shows the reply and clears the unread count. `scripts/e2e_seed.py` adds the synthetic activity and notification to the throwaway E2E database.
+
+**Commits.** `152c6e8` updates the E2E navigation expectation and adds task-update coverage. This work-log entry is recorded in its own follow-up commit.
+
+**How it was checked.** `make e2e` passed all 9 browser tests. `make typecheck` and `git diff --check` passed. The E2E run uses a throwaway database and blank Slack tokens.
+
+**What is still open.** PR #7 is open against `dev` and awaiting review. Unrelated local planning files remain untracked and were not included.
 
 ## 6 Dec 2026: manager routes, task updates, Slack files and deployment (complete)
 
@@ -30,7 +42,7 @@ Day-by-day record for people who were not there. Newest entry first. Commit ids 
 
 **How it was checked.** `make test`: 1,530 passed (313 frontend, 1,212 backend, 5 production-bundle checks). `make typecheck` and `git diff --check` passed. The script embedded in `docs/ERD.html` passes `node --check`; `git check-ignore -v docs/ERD.html` confirms the ERD is ignored. The test run covers the tree with all four feature commits; commits were not tested individually.
 
-**What is still open.** The new PR to `dev` has not been opened yet. The production deployment target was not run, and real Google, Slack and external standup integrations were not exercised. PR #5 is already merged. Do not merge the new PR without the user's instruction.
+**What is still open.** The production deployment target was not run, and real Google, Slack and external standup integrations were not exercised. PR #6 was opened and later merged.
 
 ## 6 Dec 2026: reply notification database groundwork (in progress)
 

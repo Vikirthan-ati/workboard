@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Add what the end-to-end tests need beyond the demo world: a few standup suggestions for the NPI team. Used by
+"""Add what the end-to-end tests need beyond the demo world: standup suggestions and one unread task reply. Used by
 scripts/test_all.py (make e2e), after seed/demo_db.py, on the throwaway database only.
 
     server/.venv/bin/python scripts/e2e_seed.py
 
 Suggestions normally come from a sync, which needs the standup database and a language model; the throwaway server has
 neither, so the rows are written directly, the way a sync would leave them: pending, from this week's standup. One has a
-due date and one has none, so a test can show that adding needs a date. The text is made up.
+due date and one has none, so a test can show that adding needs a date. The task reply and all suggestion text are made up.
 """
 import sys
 from datetime import date, timedelta
@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "server"))
 from sqlalchemy import select  # noqa: E402
 
 from database.config import SessionLocal  # noqa: E402
-from models import Person, Team, TaskSuggestion  # noqa: E402
+from models import Notification, Person, Task, TaskActivity, Team, TaskSuggestion  # noqa: E402
 from standups.llm.extract import norm  # noqa: E402
 from standups.states import week_start  # noqa: E402
 
@@ -44,8 +44,29 @@ def main() -> int:
                 evidence_quote="a line from the standup", model="e2e", prompt_hash="e2e",
                 due_at=None if days is None else today + timedelta(days=days),
             ))
+        manager = db.scalar(select(Person).where(Person.email == "manager1@atimotors.com"))
+        replier = db.scalar(select(Person).where(Person.email == "demo.aarav@atimotors.com"))
+        task = db.scalar(select(Task).where(Task.title == "Fix flaky CAN-bus parser tests"))
+        if manager is None or replier is None or task is None:
+            print("The demo world is incomplete: cannot seed the task update.")
+            return 1
+        activity = TaskActivity(
+            task_id=task.id,
+            actor_id=replier.id,
+            kind="comment",
+            source="slack",
+            note="E2E reply for unread update",
+        )
+        db.add(activity)
+        db.flush()
+        db.add(Notification(
+            recipient_id=manager.id,
+            task_id=task.id,
+            activity_id=activity.id,
+            kind="reply",
+        ))
         db.commit()
-    print(f"Added {len(SUGGESTIONS)} suggestions to NPI.")
+    print(f"Added {len(SUGGESTIONS)} suggestions and one unread task reply to NPI.")
     return 0
 
 
