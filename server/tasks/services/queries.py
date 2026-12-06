@@ -143,7 +143,10 @@ def get_board(
         "blocked": lambda t: t.status == "blocked",
         "needs_review": lambda t: t.status == "review",
     }
-    shown = _by_recency([t for t in in_view if all(matches[f](t) for f in filters)])
+    shown = _by_recency(
+        [t for t in in_view if all(matches[f](t) for f in filters)],
+        context.unread_updates,
+    )
     column_totals = {s: sum(t.status == s for t in shown) for s in STATUSES}
     if limit is not None:
         sent = dict.fromkeys(STATUSES, 0)
@@ -177,11 +180,17 @@ def get_board(
     )
 
 
-def _by_recency(tasks: list[Task]) -> list[Task]:
-    """Most recently changed first, in every column (a move, an edit, a reassignment or a comment all count). The list
-    holds all columns together; the client splits it by status and keeps this order inside each. Cards changed at the
-    same moment keep the order they came in."""
-    return sorted(tasks, key=lambda t: t.updated_at, reverse=True)
+def _by_recency(tasks: list[Task], unread_updates: set[uuid.UUID]) -> list[Task]:
+    """Unread updates lead in open columns; within that group, newest activity comes first.
+
+    Done remains ordered by most recent activity. This runs before per-column pagination so an unread task below the
+    initial page still rises to the top of its column. The client groups this shared ordering by status.
+    """
+    return sorted(
+        tasks,
+        key=lambda task: (task.status != "done" and task.id in unread_updates, task.updated_at),
+        reverse=True,
+    )
 
 
 def _parse_show(show: list[str]) -> dict[str, int]:
