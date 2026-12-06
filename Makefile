@@ -40,7 +40,7 @@ help:
 	@echo ""
 	@echo "Production (docker-compose.yml: database + API; no seeds, no dev sign-in):"
 	@echo "make prod-up    build and start the stack (database, API, Slack listener, standup scheduler, weekly people sync, frontend, nginx; migrations run on start), then sync the people from Slack once"
-	@echo "make prod-deploy  test, back up the remote database, ship built images, pull and start the pushed main commit over SSH"
+	@echo "make prod-deploy  back up and deploy the pushed main commit over SSH (RUN_TESTS=0 skips tests; default is 1)"
 	@echo "make slack-dev  run the Slack listener (DM buttons) beside make api-dev; make dev starts it too"
 	@echo "make prod-sync-people  just the people sync from Slack, once, against the running prod stack"
 	@echo "make prod-standup-snapshot  copy the standup app's database to standup-snapshot/ (the API reads that copy); run once before the first prod-up, then from cron"
@@ -179,14 +179,18 @@ git fetch origin main
 docker compose config -q
 printf -v qpath '%q' "$$path"
 ssh "$$host" "cd $$qpath && test -f .env && docker compose config -q"
-ssh "$$host" bash -s -- "$$path" "$$(git rev-parse --short HEAD)" <<'REMOTE'
+ssh -tt "$$host" bash -s -- "$$path" "$$(git rev-parse --short HEAD)" <<'REMOTE'
 set -euo pipefail
 cd "$$1"
-mkdir -p ../backups
 if [ -n "$$(docker compose ps --status running -q db)" ]; then
+  sudo mkdir -p ../backups
   f="../backups/workboard-before-$$2-$$(date +%Y%m%d-%H%M%S).sql.gz"
-  docker compose exec -T db sh -c 'pg_dump -U "$$POSTGRES_USER" "$$POSTGRES_DB"' | gzip > "$$f.tmp"
-  mv "$$f.tmp" "$$f"
+  if ! docker compose exec -T db sh -c 'pg_dump -U "$$POSTGRES_USER" "$$POSTGRES_DB"' | gzip | sudo tee "$$f.tmp" >/dev/null; then
+    sudo rm -f "$$f.tmp"
+    exit 1
+  fi
+  sudo chmod 600 "$$f.tmp"
+  sudo mv "$$f.tmp" "$$f"
   echo "Database backup: $$f"
 else
   echo 'No remote database is running; skipping first-deploy backup.'
