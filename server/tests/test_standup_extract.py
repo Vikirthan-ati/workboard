@@ -136,22 +136,22 @@ def twelve():
     return entry, [item(title=t, evidence_quote=q) for t, q in zip(TITLES, quotes)]
 
 
-def test_at_most_ten_are_kept_in_the_order_the_model_ranked_them(model):
+def test_at_most_four_are_kept_in_the_order_the_model_ranked_them(model):
     entry, items = twelve()
     sent = model(*items)
 
     kept = extract.extract(entry, [])
 
-    assert [s.title for s in kept] == TITLES[:10]
-    assert "at most 10 tasks" in sent[0]
+    assert [s.title for s in kept] == TITLES[:4]
+    assert "never more than 4" in sent[0]
 
 
-def test_an_item_that_fails_a_check_does_not_use_up_one_of_the_ten_places(model):
+def test_an_item_that_fails_a_check_does_not_use_up_one_of_the_four_places(model):
     entry, items = twelve()
     invented = item(title="Invented work item zzz", evidence_quote="a quote that is nowhere in the entry")
     model(invented, *items)
 
-    assert [s.title for s in extract.extract(entry, [])] == TITLES[:10]
+    assert [s.title for s in extract.extract(entry, [])] == TITLES[:4]
 
 
 def test_bad_values_from_the_model_are_repaired_or_dropped(model):
