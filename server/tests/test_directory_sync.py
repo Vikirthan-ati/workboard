@@ -129,7 +129,7 @@ def test_slack_sync_restores_a_soft_deleted_person_and_their_team_leads(director
     team = make_team(directory, admin, "NPI", manager)
     lead = directory.person("Lead", role="next_level")
     directory.call(admin, "PUT", f"/people/{lead.id}/leads", json={"team_ids": [team["id"]], "reason": "coverage"})
-    removed = directory.call(admin, "DELETE", f"/people/{lead.id}", params={"reason": "role ended"})
+    removed = directory.call(admin, "DELETE", f"/people/{lead.id}", json={"reason": "role ended"})
     assert removed.status_code == 204
     db.expire_all()
 

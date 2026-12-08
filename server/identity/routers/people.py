@@ -158,18 +158,18 @@ def set_leads(
 @router.delete("/people/{person_id}", status_code=204)
 def remove_next_level_manager(
     person_id: uuid.UUID,
-    reason: str = Query(..., min_length=1, max_length=500),
+    body: schemas.PersonRemoval,
     db: Session = Depends(get_db),
     actor: Person = Depends(get_current_person),
 ):
     """Soft-remove a next-level manager, preserving their role and historical task names.
 
     Who: admins only (403 `forbidden`).
-    Query: `reason` is required and recorded in the audit log.
+    Body: {reason} is required and recorded in the audit log (a body, not a query string, so it stays out of access logs).
     Errors: 409 `not_next_level`, `person_removed`, or `last_admin`; 404 `person_not_found`.
     Open tasks assigned to the person remain in place and show in Needs reassignment.
     """
-    person_removal.remove_next_level_manager(db, actor, person_id, reason)
+    person_removal.remove_next_level_manager(db, actor, person_id, body.reason)
 
 
 @router.get("/audit-log", response_model=schemas.Page[schemas.AuditEntryResponse])

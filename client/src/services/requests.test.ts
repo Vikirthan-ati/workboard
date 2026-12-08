@@ -154,7 +154,7 @@ describe('admin service', () => {
 
   it('soft-removes a next-level manager with DELETE and an audit reason', async () => {
     await removeNextLevelManager({ personId: 'p2', reason: 'role ended' });
-    expect(del).toHaveBeenCalledWith('/people/p2', { params: { reason: 'role ended' } });
+    expect(del).toHaveBeenCalledWith('/people/p2', { data: { reason: 'role ended' } });
   });
 
   it('lists admins and searches people through GET /people', async () => {

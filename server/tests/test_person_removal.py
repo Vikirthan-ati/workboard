@@ -18,7 +18,7 @@ def test_admin_soft_removal_keeps_role_and_tasks_but_ends_live_leads(db, directo
     db.commit()
     session_version = lead.session_version
 
-    response = directory.call(admin, "DELETE", f"/people/{lead.id}", params={"reason": "role ended"})
+    response = directory.call(admin, "DELETE", f"/people/{lead.id}", json={"reason": "role ended"})
 
     assert response.status_code == 204
     db.expire_all()
@@ -40,20 +40,20 @@ def test_removal_requires_admin_reason_and_a_next_level_target(db, directory, ad
     lead = directory.person("Lead", role="next_level")
 
     assert directory.call(admin, "DELETE", f"/people/{lead.id}").status_code == 422
-    blank = directory.call(admin, "DELETE", f"/people/{lead.id}", params={"reason": " "})
+    blank = directory.call(admin, "DELETE", f"/people/{lead.id}", json={"reason": " "})
     assert blank.status_code == 422 and blank.json()["detail"]["code"] == "reason_required"
-    forbidden = directory.call(manager, "DELETE", f"/people/{lead.id}", params={"reason": "cleanup"})
+    forbidden = directory.call(manager, "DELETE", f"/people/{lead.id}", json={"reason": "cleanup"})
     assert forbidden.status_code == 403 and forbidden.json()["detail"]["code"] == "forbidden"
-    wrong_role = directory.call(admin, "DELETE", f"/people/{manager.id}", params={"reason": "cleanup"})
+    wrong_role = directory.call(admin, "DELETE", f"/people/{manager.id}", json={"reason": "cleanup"})
     assert wrong_role.status_code == 409 and wrong_role.json()["detail"]["code"] == "not_next_level"
-    assert directory.call(admin, "DELETE", f"/people/{uuid.uuid4()}", params={"reason": "cleanup"}).status_code == 404
+    assert directory.call(admin, "DELETE", f"/people/{uuid.uuid4()}", json={"reason": "cleanup"}).status_code == 404
     assert directory.call(admin, "GET", f"/teams/{team['id']}/members").status_code == 200
 
 
 def test_removing_the_only_active_admin_is_refused(directory):
     only_admin = directory.person("Only", admin=True, role="next_level")
 
-    response = directory.call(only_admin, "DELETE", f"/people/{only_admin.id}", params={"reason": "cleanup"})
+    response = directory.call(only_admin, "DELETE", f"/people/{only_admin.id}", json={"reason": "cleanup"})
 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "last_admin"

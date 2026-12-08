@@ -137,6 +137,10 @@ class AdminToggle(BaseModel):
     reason: str = Field(max_length=MAX_REASON_LENGTH)
 
 
+class PersonRemoval(BaseModel):
+    reason: str = Field(min_length=1, max_length=MAX_REASON_LENGTH)
+
+
 class ReadOnlyToggle(BaseModel):
     read_only: bool
     reason: str | None = Field(default=None, max_length=MAX_REASON_LENGTH)
