@@ -134,7 +134,6 @@ def start_reply_thread(slack_user_id: str, channel: str, task_id: str) -> str | 
             return "This task card is no longer available."
         if not can_assignee_comment(person, task):
             return "Replies are closed on Done tasks."
-        person_id = person.id
     # Older task cards exposed a Comment button. Refresh that card into the current layout;
     # the native Slack thread composer is where replies are written.
     dm.refresh_card(task_uuid)
@@ -154,6 +153,7 @@ def thread_reply(
         return "Replies can be at most 1000 characters."
     team_id = None
     try:
+        # The same Slack message always maps to the same activity id, so a retried delivery hits IntegrityError below and is dropped.
         message_id = uuid.uuid5(uuid.NAMESPACE_URL, f"slack-task-reply:{channel}:{message_ts}")
         with SessionLocal() as db:
             person = _person(db, slack_user_id)

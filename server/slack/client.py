@@ -202,8 +202,9 @@ def download_image(token: str, url: str, limit: int = 8 * 1024 * 1024) -> tuple[
                     continue
                 if response.status_code != 200:
                     raise SlackError(f"Slack's file server answered HTTP {response.status_code}.")
-                length = response.headers.get("content-length")
-                if length and int(length) > limit:
+                length = response.headers.get("content-length", "")
+                # A missing or garbled header is not an error: the byte count below still enforces the limit.
+                if length.isdigit() and int(length) > limit:
                     raise SlackError("This image is too large to preview.")
                 parts: list[bytes] = []
                 size = 0
