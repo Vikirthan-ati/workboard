@@ -20,6 +20,30 @@ Day-by-day record for people who were not there. Newest entry first. Commit ids 
 | What is left | Real Google OAuth and the external standup DB/LLM/Slack integrations still need their credentials and environment for live checks. |
 | Team hierarchy plan | Steps 1–7 and 2b are implemented and checked in `plan/TEAM_HIERARCHY.md`; `make typecheck` and `make e2e` pass. |
 
+## 7 Dec 2026: crisper standup suggestions, tried on a real standup copy
+
+**Summary.** On `feature/standup-prompt-crisp` (from `main` at `1cffa33`), the standup prompt now asks for the few tasks a manager would assign for the week, each checkable on Friday, and keeps at most 4 per person. A dev-only seed builds teams from a local copy of the standup database so the prompt can be judged on real posts.
+
+**What changed.** `server/standups/llm/prompt.py`: make-a-task and leave-out lists (open-ended "Support…", "Continue…", "Start…" lines are dropped; every blocker becomes a high-priority task), "Done when" descriptions in the entry's own words, quotes copied exactly, "usually 1 to 3" tasks. `server/standups/llm/extract.py`: `MAX_PER_PERSON` 10 → 4 (tests and the standups README follow). `seed/standup_backup_teams.py`: makes one dev team per chosen standup channel from the people who posted there, through `create_team` and `add_members`.
+
+**Commits.** `908d5b8` suggests fewer, checkable tasks from each standup. `7c7e0f3` adds the dev seed. This entry is its own follow-up commit.
+
+**What you will see.** On a team's Suggestions page, fewer cards per person, each titled verb + object with a "Done when…" description; people whose posts are only ongoing support get none.
+
+**How it was checked.** `make server-test`: 1,222 passed; `git diff --check` clean. Manually, Suggest on one team's 12 posts from a dev standup copy (dates shifted to this week): 26 suggestions with the old prompt, 14 and 15 in two runs with the new one, the same tasks for 9 of 12 people across runs. The smaller "lite" model of the same provider varied much more between runs, so the dev `.env` uses the full model. Not run: `make client-test`, `make typecheck`, `make e2e` (no client change).
+
+**What is still open.** Whether ongoing work ("Continue on X") and short plan-only posts should always yield one task is undecided. The dev standup copy and its people are local only (gitignored `standup-snapshot/`, dev database). Not pushed; no PR yet.
+
+## 7 Dec 2026 (early): read-only next-level managers, deploy test prompt
+
+**Summary.** Recorded after the fact from the commits themselves; the session that made them left no entry.
+
+**What changed.** `e8593f4`: an admin can mark a next-level manager read-only (migration `0022`, `people.read_only`, `server/identity/services/read_only.py`). The rules live in `server/security/authorization.py`; such a lead can view the teams they lead but not change tasks, suggestions, membership or settings, and the client hides those controls. Plan: `docs/READ_ONLY_NEXT_LEVEL_PLAN.md`. `113023b`: `make prod-deploy` asks whether to run tests first (Enter means yes; `RUN_TESTS=0` skips). `1cffa33`: read-only leads can use the standup channel list and lookup (`server/standups/routers/channels.py`).
+
+**Commits.** `e8593f4`, `113023b`, `1cffa33`.
+
+**How it was checked.** The commits add tests (`server/tests/test_read_only.py`, `test_task_rules.py`, `test_standup_channels.py`, `ManageUsersPanel.test.tsx`, `SuggestionsView.test.tsx`); what was run at the time is not recorded. The full server suite passed on top of them later the same day (1,222, see the entry above). Client tests, typecheck and e2e not checked for these commits.
+
 ## 6 Dec 2026: E2E covers manager navigation and task updates
 
 **Summary.** Fixed the stale manager menu expectation and added browser coverage for opening and reading task updates. This branch starts at the current `dev` commit `8a9564a`, which includes merged PR #6.

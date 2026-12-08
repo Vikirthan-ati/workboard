@@ -13,7 +13,7 @@ from standups.llm import prompt
 from standups.llm.provider import complete_json
 from standups.standup_db.reader import Submission
 
-MAX_PER_PERSON = 10  # the model is told to keep only the most important; the code holds it to that
+MAX_PER_PERSON = 4  # the model is told to keep only the most important; the code holds it to that
 MIN_QUOTE_WORDS = 3
 SIMILAR_SHARE = 0.75  # titles sharing this much of the shorter one's words mean the same thing
 

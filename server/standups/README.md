@@ -63,7 +63,7 @@ standups/
 ├── llm/
 │   ├── provider.py            one call to Groq, Claude or an OpenAI-compatible host, from env settings
 │   ├── prompt.py              the extraction prompt, its answer schema and its hash
-│   └── extract.py             one submission in, checked suggestions out (quote, duplicates, cap of 10)
+│   └── extract.py             one submission in, checked suggestions out (quote, duplicates, cap of 4)
 └── standup_db/reader.py       read-only reader of the standup app's database (channels, submissions)
 ```
 
