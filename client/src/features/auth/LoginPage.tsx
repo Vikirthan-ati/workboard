@@ -29,7 +29,11 @@ const LOGIN_NEXT_KEY = 'wb_login_next';
 function safeNext(path: string | null): string | null {
   if (!path || !path.startsWith('/') || path.startsWith('//')) return null;
   try {
-    return new URL(path, window.location.origin).origin === window.location.origin ? path : null;
+    decodeURI(path); // throws on a malformed escape such as a stray %
+    const url = new URL(path, window.location.origin);
+    // /login itself would send a signed-in person straight back to the login page.
+    if (url.pathname === '/login' || url.pathname.startsWith('/login/')) return null;
+    return url.origin === window.location.origin ? path : null;
   } catch {
     return null;
   }
@@ -48,7 +52,8 @@ export function LoginPage() {
 
   if (nextRef.current) {
     try { sessionStorage.setItem(LOGIN_NEXT_KEY, nextRef.current); } catch { /* session storage may be unavailable */ }
-  } else {
+  } else if (params.get('code') || params.get('error')) {
+    // Only the return trip from Google reuses it; a plain visit must not inherit an abandoned attempt's page.
     try { nextRef.current = safeNext(sessionStorage.getItem(LOGIN_NEXT_KEY)); } catch { /* session storage may be unavailable */ }
   }
 
