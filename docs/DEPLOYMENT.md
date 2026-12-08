@@ -4,17 +4,6 @@ This explains the production containers from scratch, then the plan for the two 
 the database and API containers exist (`docker-compose.yml`, `make prod-up`); the nginx and frontend container is
 planned and will be built when it is needed. HTTPS is the last step, after a domain exists; plain HTTP is fine until then.
 
-## Remote deploy
-
-`make prod-deploy DEPLOY_HOST=user@server DEPLOY_PATH=/path/to/workboard-plan` deploys a clean, pushed `main` checkout.
-It runs the tests by default; pass `RUN_TESTS=0` to skip them, for example `make prod-deploy RUN_TESTS=0 DEPLOY_HOST=user@server DEPLOY_PATH=/path/to/workboard-plan`.
-It validates both Compose configurations, backs up the remote database when one is running, builds the app images locally,
-streams them over SSH, fast-forwards the server checkout, and waits for the API health check. The backup directory is reused
-if it already exists and created only when a remote database is running. The server needs Docker Compose, the repository
-checkout, its own `.env`, and sudo access for the deploy user to create the directory and write private backup files.
-The local machine needs Docker and an SSH agent with permission to pull the repository from the server (`ssh-add -l`).
-The target refuses to deploy a feature branch, dirty checkout, or a local `main` that differs from `origin/main`.
-
 ## First, what is a container?
 
 A container is a small, sealed box that holds one program and everything that program needs to run (its libraries,
