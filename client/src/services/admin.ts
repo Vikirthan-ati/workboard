@@ -71,7 +71,7 @@ export async function setPersonLeads(p: { personId: string; teamIds: string[]; r
 
 /** Soft-remove a next-level manager; the reason is required by the server and written to the audit log. */
 export async function removeNextLevelManager(p: { personId: string; reason: string }): Promise<void> {
-  await apiClient.delete(`/people/${p.personId}`, { params: { reason: p.reason } });
+  await apiClient.delete(`/people/${p.personId}`, { data: { reason: p.reason } });
 }
 
 /** One page of the access audit log, newest first (admins only). */

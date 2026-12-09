@@ -63,7 +63,8 @@ def activity_attachment_content(
         file = slack_client.file_info(settings.slack_bot_token, attachment.slack_file_id)
         if file.get("file_access") == "check_file_info" or file.get("mode") == "external" or file.get("is_external"):
             raise AppError("attachment_unavailable", "This file can only be opened in Slack.", 404)
-        limit = 50 * 1024 * 1024 if download or attachment.mimetype.startswith("video/") else 8 * 1024 * 1024
+        # shortcut: the file is held in memory, so the cap stays small; stream it instead if larger downloads are needed.
+        limit = 25 * 1024 * 1024 if download or attachment.mimetype.startswith("video/") else 8 * 1024 * 1024
         if file.get("size", 0) > limit:
             raise AppError("attachment_too_large", "This media file is too large to preview.", 413)
         content, media_type = slack_client.download_image(settings.slack_bot_token, file.get("url_private") or "", limit)

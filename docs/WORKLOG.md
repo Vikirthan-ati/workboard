@@ -20,6 +20,18 @@ Day-by-day record for people who were not there. Newest entry first. Commit ids 
 | What is left | Real Google OAuth and the external standup DB/LLM/Slack integrations still need their credentials and environment for live checks. |
 | Team hierarchy plan | Steps 1–7 and 2b are implemented and checked in `plan/TEAM_HIERARCHY.md`; `make typecheck` and `make e2e` pass. |
 
+## 8 Dec 2026: leftover fixes on `main`, and `make prod-deploy` removed
+
+**Summary.** Cleared the uncommitted work on `main` as six commits, one concern each. Nothing was pushed.
+
+**What changed.** `ac7a3a8` sign-in no longer loops back to `/login` (`LoginPage.tsx`; a stored `next` is reused only on the return from Google; `App.test.tsx` is new). `5224961` `DELETE /people/{id}` takes `{reason}` in a JSON body instead of the query string (`identity/schemas.py` `PersonRemoval`, `routers/people.py`, `services/admin.ts`, three test files). `14a159a` a read-only lead can no longer comment on a task: `add_comment` now needs act access (403), with new `test_read_only.py` cases. `518f75b` Slack: a missing or garbled `content-length` is not an error, the in-memory attachment cap goes from 50 MB to 25 MB. `5f1d52e` the dev standup seed gives each person a different kind of entry. `e015e07` removes the `prod-deploy` target and its section in `docs/DEPLOYMENT.md`; deploys are by hand, `prod-up` and `prod-backup` are unchanged.
+
+**How it was checked.** `make typecheck` passed. The full `make test` run before the last fix gave 358 frontend, 1226 of 1227 backend and 5 bundle checks; the one failure was `test_directory_sync.py`, still sending the removal reason as a query string. It is fixed in `5224961` and re-run with `test_person_removal.py` (33 passed). The full backend suite and `make e2e` were not re-run after that fix. The 25 MB cap, the `content-length` change and the demo seed have no test.
+
+**Still open.** Real Google OAuth and the external standup DB/LLM/Slack checks, as before.
+
+**Commits.** `ac7a3a8`, `5224961`, `14a159a`, `518f75b`, `5f1d52e`, `e015e07`. This entry is its own follow-up commit.
+
 ## 7 Dec 2026: crisper standup suggestions, tried on a real standup copy
 
 **Summary.** On `feature/standup-prompt-crisp` (from `main` at `1cffa33`), the standup prompt now asks for the few tasks a manager would assign for the week, each checkable on Friday, and keeps at most 4 per person. A dev-only seed builds teams from a local copy of the standup database so the prompt can be judged on real posts.

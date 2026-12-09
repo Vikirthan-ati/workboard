@@ -345,7 +345,7 @@ def add_comment_as_assignee(
 
 def add_comment(db: Session, actor: Person, task_id: uuid.UUID, entry_id: uuid.UUID, body: str) -> None:
     task, team = get_task_and_team(db, task_id, lock=True)
-    authorization.require_view_team(actor, team)  # the team's manager or any admin
+    authorization.require_act(actor, team)  # the team's manager, a writable lead or any admin; a read-only lead gets 403
     if not authorization.can_comment(actor, team, task.status):
         raise AppError("task_done", "A finished task takes no comments; reopen it first.", 409)
     text = body.strip()
