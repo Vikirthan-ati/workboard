@@ -30,7 +30,15 @@ def _routes() -> list[tuple[str, str]]:
     ]
 
 
-PROTECTED = [r for r in _routes() if r not in PUBLIC]
+# Routes for a program, not a person: they take no session but the standup bot's service token (X-Service-Token), checked
+# for the whole router in `security/service_token.py`. They are not public: test_slack_standup_api.py makes every route
+# under /api/integrations refuse a caller without the token, a wrong one, and a signed-in admin's session alone.
+SERVICE_TOKEN = {
+    ("GET", "/api/integrations/slack-standup/tasks"),
+    ("POST", "/api/integrations/slack-standup/moves"),
+}
+
+PROTECTED = [r for r in _routes() if r not in PUBLIC and r not in SERVICE_TOKEN]
 
 
 def _url(path: str) -> str:

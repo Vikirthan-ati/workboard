@@ -52,6 +52,14 @@ class Settings(BaseSettings):
     slack_bot_token: str = ""
     slack_app_token: str = ""
 
+    # Shared secret the standup bot sends (header X-Service-Token) to read a person's pending tasks and move them
+    # (`integrations/`). At least 32 characters, e.g. `openssl rand -hex 32`; empty or shorter keeps those endpoints off.
+    standup_integration_token: str = ""
+
+    @property
+    def standup_integration_enabled(self) -> bool:
+        return len(self.standup_integration_token) >= 32
+
     @property
     def slack_configured(self) -> bool:
         return self.slack_bot_token.startswith("xoxb-")
