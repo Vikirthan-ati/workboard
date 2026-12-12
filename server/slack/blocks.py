@@ -170,6 +170,41 @@ def status_notification(task: Task, team_name: str, actor: Person, old: str | No
     return fallback, content
 
 
+DIGEST_MAX_TASKS = 40  # a message holds at most 50 blocks: the header, one per task, and the "and N more" line
+
+
+def standup_digest_notification(actor: Person, items: list[tuple]) -> tuple[str, list[dict]]:
+    """One manager-facing DM for everything one person changed in one standup Submit.
+
+    `items` is a list of (task, team_name, old_status, new_status, note, task_url, notification_id), in the order they were
+    made. Each task is a line with the move and the reason (or remarks) when there is one, and an "Open task" button that
+    also marks that task's notification read (the same action as a reply DM's "Mark as read"). Past DIGEST_MAX_TASKS the
+    rest is only counted."""
+    count = len(items)
+    noun = "task" if count == 1 else "tasks"
+    fallback = f"{actor.name} updated {count} {noun} from the standup"
+    content = [{"type": "section", "text": {"type": "mrkdwn", "text": f"{person_ref(actor.name, actor.slack_user_id)} updated *{count} {noun}* from the standup"}}]
+    for task, team_name, old, new, note, task_url, notification_id in items[:DIGEST_MAX_TASKS]:
+        transition = f"{STATUS_LABEL.get(old or '', old or 'Unknown')} → {STATUS_LABEL.get(new or '', new or 'Unknown')}"
+        body = f"*{task_code(task)}* · {escape(task.title)}\n*{escape(transition)}* · {escape(team_name)}"
+        if note and note.strip():
+            note_text = note.strip()
+            note_text = note_text[:199].rstrip() + ("…" if len(note_text) > 200 else "")
+            body += f"\n{_status_note_label(new)}: {escape(note_text)}"
+        # the button is the row's accessory, so each task keeps its own "Open task" without the 25-button limit of an actions
+        # block. Slack opens the link and also sends the click, which the listener turns into "mark this notification read".
+        content.append({
+            "type": "section", "text": {"type": "mrkdwn", "text": body},
+            "accessory": {
+                "type": "button", "text": {"type": "plain_text", "text": "Open task"}, "url": task_url,
+                "action_id": NOTIFICATION_MARK_READ_ACTION, "value": str(notification_id),
+            },
+        })
+    if count > DIGEST_MAX_TASKS:
+        content.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"and {count - DIGEST_MAX_TASKS} more"}]})
+    return fallback, content
+
+
 def reply_prompt(task: Task) -> tuple[str, list[dict]]:
     """A bot-authored first thread reply that invites the assignee to reply in Slack."""
     text = f"Reply in this thread to update Task #{task.number} in the Work Board."
@@ -265,6 +300,27 @@ def move_line(author: str, role: str, to: str, note: str) -> tuple[str, list[dic
             {"type": "text", "text": f"{note_label}: {note_text}", "style": {"bold": True}},
         ])
     fallback = f"{author} moved it to {label}" + (f": {note_label}: {note_text}" if note_text else "")
+    return fallback, [{"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": elements}]}]
+
+
+def standup_move_line(old: str | None, to: str, note: str | None) -> tuple[str, list[dict]]:
+    """A move made from the standup form, in the task's DM thread: "Task moved To Do → In Progress by standup submit", and
+    the person's own Reason (or Remarks) on a second line when they gave one."""
+    old_label = STATUS_LABEL.get(old or "", old or "Unknown")
+    new_label = STATUS_LABEL.get(to, to)
+    fallback = f"Task moved {old_label} → {new_label} by standup submit"
+    elements = [
+        {"type": "text", "text": "Task moved "},
+        {"type": "text", "text": f"{old_label} → {new_label}", "style": {"bold": True}},
+        {"type": "text", "text": " by standup submit"},
+    ]
+    note_text = (note or "").strip()
+    if note_text:
+        elements.extend([
+            {"type": "text", "text": "\n"},
+            {"type": "text", "text": f"{_status_note_label(to)}: {note_text}", "style": {"bold": True}},
+        ])
+        fallback += f"\n{_status_note_label(to)}: {note_text}"
     return fallback, [{"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": elements}]}]
 
 
