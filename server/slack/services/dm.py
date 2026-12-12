@@ -356,6 +356,12 @@ def post_move(task_id: uuid.UUID, actor_id: uuid.UUID, to: str, note: str | None
     _post_in_thread(task_id, *blocks.move_line(name, role, to, reason))
 
 
+def post_standup_move(task_id: uuid.UUID, old: str | None, to: str, note: str | None) -> None:
+    """A move made from the standup form, in the assignee's task DM thread, next to the other move messages: "Task moved
+    To Do → In Progress by standup submit". Does nothing if the task has no sent card. Never raises."""
+    _post_in_thread(task_id, *blocks.standup_move_line(old, to, note))
+
+
 def post_manager_comment(task_id: uuid.UUID, entry_id: uuid.UUID) -> None:
     """Show a comment made on the board in the assignee's DM thread. Comments that came from Slack are already there, so only
     board comments are posted."""

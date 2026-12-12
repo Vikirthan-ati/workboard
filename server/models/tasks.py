@@ -10,7 +10,7 @@ from models.soft_delete import SoftDelete, deleted_in_step
 STATUSES = ("todo", "in_progress", "blocked", "review", "done")
 PRIORITIES = ("low", "medium", "high")
 ACTIVITY_KINDS = ("created", "status", "edit", "reassign", "comment")
-SOURCES = ("workboard", "slack")
+SOURCES = ("workboard", "slack", "standup")  # where a timeline entry came from; "standup" = the standup bot's Submit
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:

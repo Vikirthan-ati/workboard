@@ -20,6 +20,20 @@ Day-by-day record for people who were not there. Newest entry first. Commit ids 
 | What is left | Real Google OAuth and the external standup DB/LLM/Slack integrations still need their credentials and environment for live checks. |
 | Team hierarchy plan | Steps 1–7 and 2b are implemented and checked in `plan/TEAM_HIERARCHY.md`; `make typecheck` and `make e2e` pass. |
 
+## 12 Dec 2026: endpoints for the standup bot (tasks in /standup)
+
+**Summary.** On `standup-workboard-integration` (from `main` at `d6449ea`), the Work Board gets the server side of showing a person's pending tasks in the standup bot's /standup form and moving them when the standup is saved. Nothing was pushed to `main`; the pull request points at `main` (the user's instruction for this work).
+
+**What changed.** `c09b356` timeline entries can have source `standup` (migration `0023`, `TaskDetailSheet.tsx` shows "by standup submit"). `35474c9` the assignee's thread line and one digest DM per manager per Submit (`slack/blocks.py`, `dm.py`, `notification_dm.py`). `4e24a5e` `GET /api/integrations/slack-standup/tasks` and `POST .../moves` behind the `X-Service-Token` header (`server/integrations/slack_standup/`, README there; off until `STANDUP_INTEGRATION_TOKEN` has 32+ characters). Moves use the existing assignee rules; a "No updates" item adds the comment "No updates yet - from standup submit". Done and Review tasks are never listed.
+
+**What you will see.** In a task's timeline "moved it from X to Y by standup submit"; the assignee's Slack thread gets "Task moved ... by standup submit"; managers get one DM per Submit with an "Open task" button.
+
+**How it was checked.** `make server-test`: 1284 passed, 0 failed. Client: `tsc --noEmit` clean, vitest 43 files / 359 tests passed. Not checked: a live Slack session on this build.
+
+**Still open.** Run migration `0023` at a quiet time (brief lock on `task_activity`). Rotate the integration token before production (a value was shared in a chat). Deploy this before the standup bot's matching pull request. The standup bot side is in the `standup-bot` repository.
+
+**Commits.** `c09b356`, `35474c9`, `4e24a5e`. This entry is its own follow-up commit.
+
 ## 8 Dec 2026: leftover fixes on `main`, and `make prod-deploy` removed
 
 **Summary.** Cleared the uncommitted work on `main` as six commits, one concern each. Nothing was pushed.

@@ -79,6 +79,15 @@ describe('TaskDetailSheet', () => {
     expect(screen.queryByText('Support')).not.toBeInTheDocument();
   });
 
+  it('marks a status move made from the standup form "by standup submit" in the timeline, and a board move not', async () => {
+    const move = (id: string, source: string): ActivityItem =>
+      ({ id, kind: 'status', actor: ann, oldValue: 'todo', newValue: 'in_progress', note: null, source, createdAt: '2026-10-18T09:30:00Z' }) as unknown as ActivityItem;
+    show(task(), {}, [move('s1', 'standup'), move('s2', 'workboard')]);
+    await userEvent.click(screen.getByRole('tab', { name: /Timeline/ }));
+    expect(screen.getByText('Ann Member moved it from To Do to In Progress by standup submit')).toBeInTheDocument();
+    expect(screen.getByText('Ann Member moved it from To Do to In Progress')).toBeInTheDocument();
+  });
+
   it('shows Resume on a blocked task and calls onTransition with it', async () => {
     const resume = { to: 'in_progress', kind: 'resume', label: 'Resume' } as unknown as Transition;
     const t = task({ status: 'blocked', actions: { transitions: [resume] } });
