@@ -116,7 +116,10 @@ function describeActivity(a: ActivityItem): string {
   const who = a.actor.displayName;
   switch (a.kind) {
     case 'created': return `${who} created the task`;
-    case 'status': return `${who} moved it from ${STATUS_LABEL[a.oldValue as Task['status']] ?? a.oldValue} to ${STATUS_LABEL[a.newValue as Task['status']] ?? a.newValue}`;
+    case 'status': {
+      const move = `${who} moved it from ${STATUS_LABEL[a.oldValue as Task['status']] ?? a.oldValue} to ${STATUS_LABEL[a.newValue as Task['status']] ?? a.newValue}`;
+      return a.source === 'standup' ? `${move} by standup submit` : move;
+    }
     case 'edit': return `${who} changed ${a.field}${a.oldValue !== null || a.newValue !== null ? ` from "${a.oldValue ?? 'none'}" to "${a.newValue ?? 'none'}"` : ''}`;
     case 'reassign': return `${who} reassigned it from ${a.oldValue} to ${a.newValue}`;
     case 'comment': return `${who} commented`;

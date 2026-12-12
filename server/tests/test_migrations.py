@@ -11,6 +11,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from alembic.util import CommandError
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from core.config import settings
 from tests.conftest import BASE_URL
@@ -143,6 +144,37 @@ def test_the_models_and_the_migrations_agree(scratch):
     """The same check as `alembic check`: autogenerate would find nothing to add, drop or change."""
     command.upgrade(alembic_config(), "head")
     command.check(alembic_config())  # raises if the models and the migrated schema differ
+
+
+def test_0023_allows_standup_entries_and_downgrade_keeps_them_as_slack_entries(scratch):
+    """The standup bot's moves are timeline entries with source 'standup'. Going back must keep them (as 'slack', the
+    nearest old value) even though task_activity refuses UPDATE for everything but actor_id."""
+    config = alembic_config()
+    command.upgrade(config, "0022")
+    with scratch.begin() as conn:
+        conn.execute(text("INSERT INTO people (slack_user_id, email, name, role) VALUES ('S1', 's1@atimotors.com', 'One', 'manager')"))
+        conn.execute(text("INSERT INTO teams (name, slug, manager_id) SELECT 'NPI', 'npi', id FROM people"))
+        conn.execute(text("INSERT INTO tasks (team_id, title) SELECT id, 'Old task' FROM teams"))
+    insert = text("INSERT INTO task_activity (task_id, kind, source, note) SELECT id, 'status', :source, 'n' FROM tasks")
+    with pytest.raises(IntegrityError):  # before 0023 the constraint does not know 'standup'
+        with scratch.begin() as conn:
+            conn.execute(insert, {"source": "standup"})
+
+    command.upgrade(config, "0023")
+    with scratch.begin() as conn:
+        conn.execute(insert, {"source": "standup"})
+        conn.execute(insert, {"source": "workboard"})
+    with pytest.raises(IntegrityError):  # and nothing else gets in
+        with scratch.begin() as conn:
+            conn.execute(insert, {"source": "bogus"})
+
+    command.downgrade(config, "0022")
+    with scratch.connect() as conn:
+        rows = conn.execute(text("SELECT source FROM task_activity ORDER BY source")).scalars().all()
+        assert rows == ["slack", "workboard"]  # kept, the standup one relabelled
+        # the append-only guard is back in force after the downgrade
+        with pytest.raises(DBAPIError):
+            conn.execute(text("UPDATE task_activity SET note = 'changed'"))
 
 
 def test_the_drift_check_really_does_catch_a_difference(scratch):

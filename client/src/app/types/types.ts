@@ -57,7 +57,7 @@ export interface Directory {
   teams: readonly Team[];
 }
 
-export type ActivitySource = 'workboard' | 'slack';
+export type ActivitySource = 'workboard' | 'slack' | 'standup'; // 'standup': made from the standup bot's Submit
 
 export interface StoredTask {
   id: string;
